@@ -83,7 +83,7 @@ export interface TableMerge { first: number; last: number; columns: string[] }
 /** Ручное оформление оси; пусто — авто (atlas/chart_style.py). */
 export type TickMark = 'out' | 'in' | 'cross' | 'none'
 export interface AxisStyle {
-  decimals?: number; date_format?: string; font?: string; tick_size?: number; title_size?: number
+  title_visible?: boolean; decimals?: number; date_format?: string; font?: string; tick_size?: number; title_size?: number
   title_bold?: boolean; title_italic?: boolean; tick_bold?: boolean; tick_italic?: boolean
   // модель v2 (atlas/chart_style.py): деления, линия оси, поворот подписей, единицы отображения, положение названия, доп. шаг, пересечение
   ticks?: TickMark; minor_ticks?: TickMark; line?: boolean; line_color?: string; line_width?: number; label_rotate?: number
@@ -106,7 +106,7 @@ export interface Annotation {
 export interface ChartStyle {
   y_fit?: AxisStyle['fit']
   y_intervals?: number
-  title_font?: string; title_size?: number; title_bold?: boolean; title_color?: string; title_align?: 'left' | 'center' | 'right'
+  title_visible?: boolean; title_font?: string; title_size?: number; title_bold?: boolean; title_color?: string; title_align?: 'left' | 'center' | 'right'
   font?: string; text_color?: string; legend?: 'bottom' | 'top' | 'right' | 'left' | 'hide'; legend_font?: string; legend_size?: number
   grid?: 'both' | 'h' | 'v' | 'none'; grid_color?: string; background?: string; plot_background?: string
   grid_width?: number; minor_grid?: 'show' | 'hide'; minor_grid_color?: string; minor_grid_width?: number

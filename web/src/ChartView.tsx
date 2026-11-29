@@ -356,7 +356,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       ...(as.break_lo !== undefined && as.break_hi !== undefined && (a.scale === 'value' || a.scale === 'time') ? { breaks: [{ start: as.break_lo, end: as.break_hi, gap: 8 }] } : {}),
       minInterval: (a.unit === 'скв.' || a.unit === 'ед.') && a.scale === 'value' ? 1 : undefined,      // скважин — целое число, делений по 0,5 не бывает
       data: a.scale === 'category' ? a.categories ?? [] : undefined,
-      name: narrow ? narrow.text : nameRich.text,
+      name: as.title_visible === false ? '' : narrow ? narrow.text : nameRich.text,
       // подпись шкалы Y — горизонтально над осью, читается без наклона головы; «вдоль оси» — повернута, как в Excel
       nameLocation: y ? (along ? 'middle' : a.inverse ? 'start' : 'end') : atEnd ? 'end' : 'middle', nameGap: y ? (along ? 58 : 14) : atEnd ? 8 : 30,
       ...(y && along ? { nameRotate: position === 'y' ? 90 : -90 } : {}),
@@ -1719,7 +1719,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
       onMouseEnter={() => { over.current = true }} onMouseLeave={() => { over.current = false }}>
       <figcaption>
         <span onDoubleClick={() => !compact && !chart.id.startsWith('builder') && openFormat('chart')} title="Двойной щелчок — формат заголовка">
-          <RichText value={chart.title} style={titleStyle(chart.style)} />
+          {chart.style?.title_visible !== false && <RichText value={chart.title} style={titleStyle(chart.style)} />}
         </span>
         <span className="chart-actions">
           {<>

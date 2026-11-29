@@ -49,7 +49,7 @@ export const formatOf = (store: FormatStore | null | undefined, module?: string,
 /** Ключ «только этот график» (как atlas/chart_style.chart_key). */
 export const chartKey = (module: string, chartId: string) => `${module}::${chartId}`
 
-const STYLE_KEYS: (keyof AxisStyle)[] = ['decimals', 'date_format', 'font', 'tick_size', 'title_size', 'title_bold', 'title_italic',
+const STYLE_KEYS: (keyof AxisStyle)[] = ['title_visible', 'decimals', 'date_format', 'font', 'tick_size', 'title_size', 'title_bold', 'title_italic',
   'tick_bold', 'tick_italic', 'ticks', 'minor_ticks', 'line', 'line_color', 'line_width', 'label_rotate', 'units', 'title_place', 'positive', 'fit', 'category_names', 'category_wrap']
 
 /** Граница оси из текста (как chart_style.bound): число с запятой или дата дд.мм.гггг / гггг-мм-дд (мс). Неверное — null. */

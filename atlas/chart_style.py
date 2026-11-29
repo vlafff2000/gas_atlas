@@ -156,7 +156,7 @@ LOOK = {'color': 'color', 'line': 'bool', 'width': ('num', 0.5, 12), 'dash': DAS
         # погрешность (доверительный интервал): вид задания, величина, усы или граничные линии
         'err_mode': ERROR_MODES, 'err_value': ('num', 0, 1e9), 'err_style': ERROR_STYLES}
 AXIS_FMT = {'color': 'color', 'decimals': ('int', 0, 8), 'date_format': DATE_FORMATS, 'font': FONTS, 'tick_size': ('num', 5, 30),
-            'title_size': ('num', 5, 30), 'title_bold': 'bool', 'title_italic': 'bool', 'tick_bold': 'bool', 'tick_italic': 'bool',
+            'title_visible': 'bool', 'title_size': ('num', 5, 30), 'title_bold': 'bool', 'title_italic': 'bool', 'tick_bold': 'bool', 'tick_italic': 'bool',
             # модель v2: деления, линия оси, поворот подписей, единицы отображения, положение названия
             'ticks': TICKS, 'minor_ticks': TICKS, 'line': 'bool', 'line_color': 'color', 'line_width': ('num', 0.2, 6),
             'label_rotate': ('num', -90, 90), 'units': UNITS, 'title_place': TITLE_PLACES,
@@ -168,7 +168,7 @@ AXIS_FMT = {'color': 'color', 'decimals': ('int', 0, 8), 'date_format': DATE_FOR
             'category_names': 'names', 'category_wrap': ('int', 0, 80)}
 AXIS_STYLE_KEYS = tuple(k for k in AXIS_FMT if k != 'color')     # что из настроек оси ложится в ``Axis.style`` (цвет — в ``Axis.color``)
 AXIS_SCALE_KEYS = ('min', 'max', 'step', 'minor_step', 'calendar_step_n', 'calendar_minor_step_n', 'cross', 'break_from', 'break_to')  # границы и деления: текст, проверяется по виду оси (``bound``)
-CHART_FMT = {'y_fit': FITS, 'y_intervals': ('int', 1, 150), 'title_font': FONTS, 'title_size': ('num', 6, 48), 'title_bold': 'bool', 'title_color': 'color', 'title_align': ALIGNS,
+CHART_FMT = {'title_visible': 'bool', 'y_fit': FITS, 'y_intervals': ('int', 1, 150), 'title_font': FONTS, 'title_size': ('num', 6, 48), 'title_bold': 'bool', 'title_color': 'color', 'title_align': ALIGNS,
              'font': FONTS, 'text_color': 'color', 'legend': LEGENDS, 'legend_font': FONTS, 'legend_size': ('num', 5, 30),
              'grid': GRIDS, 'grid_color': 'color', 'grid_width': ('num', 0.2, 4), 'minor_grid': MINOR_GRIDS, 'minor_grid_color': 'color',
              'minor_grid_width': ('num', 0.2, 4), 'background': 'color', 'plot_background': 'color',
