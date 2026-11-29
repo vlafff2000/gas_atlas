@@ -326,3 +326,11 @@ figure.chart.compact { border: 0; padding: 0; background: transparent; }
 .export-format-fields .form-row, .export-format-fields .series-rule { flex-wrap: wrap; }
 
 .chart-settings:has(.export-format) { width: 780px; }
+
+.cs-list details > summary, .format-group > summary {
+  cursor: pointer;
+  padding: 8px;
+}
+.cs-list details > ul { list-style: none; margin: 0; padding: 0 0 0 8px; }
+.format-group { border: 1px solid var(--line); border-radius: 6px; }
+.format-group > div { display: grid; gap: 8px; padding: 4px 10px 10px; }

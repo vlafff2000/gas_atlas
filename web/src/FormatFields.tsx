@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { AxisFormat } from './chartFormat'
 import type { Annotation, Axis, AxisStyle, ChartStyle } from './api'
 import { boundText, fitHint, outlierText } from './axisFit'
@@ -12,6 +12,15 @@ import { effectiveInverse, parseStep } from './chartAxes'
 
 // Общие поля настройки оформления: используются панелью «Формат» на графике (FormatPane) и окнами конструктора.
 // Всё необязательно: пустое поле — авто, в документе оформления его нет.
+
+export const CollapsibleFormatFields = createContext(false)
+
+export function FormatGroup({ title, children }: { title: ReactNode; children: ReactNode }) {
+  const collapsible = useContext(CollapsibleFormatFields)
+  return collapsible
+    ? <details className="format-group"><summary>{title}</summary><div>{children}</div></details>
+    : <fieldset><legend>{title}</legend>{children}</fieldset>
+}
 
 /** Убирает пустые значения: пусто — авто, в макете не хранится (ложь остаётся: «без линии», «обычный» — тоже выбор). */
 const MAX_RENAMED = 60      // полей переименования категорий в окне (остальные не переименовываются)
@@ -130,8 +139,7 @@ function AnnotationFields({ value, set }: { value: Annotation[] | undefined; set
   }
   const edit = (i: number, patch: Partial<Annotation>) => commit(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   return (
-    <fieldset>
-      <legend>Аннотации</legend>
+    <FormatGroup title="Аннотации">
       {rows.map((a, i) => (
         <div key={i} className="cs-annotation">
           <Choice label="Вид" value={a.kind} options={ANNOTATION_KINDS} auto="— выберите —" onChange={v => edit(i, { kind: v })} />
@@ -154,7 +162,7 @@ function AnnotationFields({ value, set }: { value: Annotation[] | undefined; set
         </div>))}
       <div className="cs-actions"><button type="button" disabled={rows.length >= 30} onClick={() => setRows([...rows, {}])}>Добавить аннотацию</button></div>
       <p className="cs-hint">Значения — в единицах осей: основная ось Y и ось X (число или дата дд.мм.гггг). Строка попадает на график, когда заполнена.</p>
-    </fieldset>
+    </FormatGroup>
   )
 }
 
@@ -167,8 +175,7 @@ export function FreshColorsFields({ value, set }: { value: string[] | undefined;
   const list = value ?? []
   const put = (i: number, c: string) => set(list.map((x, j) => (j === i ? c : x)))
   return (
-    <fieldset>
-      <legend>Цвета кривых по свежести</legend>
+    <FormatGroup title="Цвета кривых по свежести">
       <Flag label="Красить кривые по свежести" value={on} onChange={v => set(v ? FRESH_DEFAULT : undefined)}
         title="Самый свежий замер — первый цвет, второй по свежести — второй и так далее, на всех графиках сразу" />
       {on && <>
@@ -185,24 +192,22 @@ export function FreshColorsFields({ value, set }: { value: string[] | undefined;
         </div>
         <p className="cs-hint">Когда кривых больше, чем цветов, цвета повторяются по кругу. Цвет, заданный вручную для отдельной даты, главнее.</p>
       </>}
-    </fieldset>
+    </FormatGroup>
   )
 }
 
 export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, segments, tableWells }: Setter<ChartStyle> & { title?: ReactNode; fresh?: boolean; heat?: boolean; strips?: boolean; segments?: boolean; tableWells?: boolean }) {
   return (
     <>
-      {tableWells && <fieldset>
-        <legend>Таблица под графиком</legend>
+      {tableWells && <FormatGroup title="Таблица под графиком">
         <Choice label="В ячейках" value={st.table_cells} auto="число скважин"
           options={[{ value: 'count', label: 'Число скважин' }, { value: 'wells', label: 'Номера скважин' }]} onChange={v => set({ table_cells: v })} />
-      </fieldset>}
+      </FormatGroup>}
       {heat && <HeatFields value={st} set={set} />}
       {strips && <StripFields value={st} set={set} />}
       {segments && <SegmentFields value={st} set={set} />}
       {fresh && <FreshColorsFields value={st.fresh_colors} set={v => set({ fresh_colors: v })} />}
-      <fieldset>
-        <legend>Заголовок</legend>
+      <FormatGroup title="Заголовок">
         {title}
         <RichField label="Подзаголовок" value={st.subtitle} placeholder="нет" onChange={v => set({ subtitle: v || undefined })} />
         <Choice label="Шрифт" value={st.title_font} options={FONT_OPTIONS} onChange={v => set({ title_font: v })} auto="как у графика" />
@@ -213,17 +218,15 @@ export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, s
         <Choice label="Выравнивание" value={st.title_align} options={ALIGNS} onChange={v => set({ title_align: v })} />
         <Color label="Цвет" value={st.title_color} onChange={v => set({ title_color: v })} />
         {st.subtitle && <Num label="Размер подзаголовка" value={st.subtitle_size} min={6} max={48} onChange={v => set({ subtitle_size: v })} />}
-      </fieldset>
-      <fieldset>
-        <legend>Текст графика</legend>
+      </FormatGroup>
+      <FormatGroup title="Текст графика">
         <Choice label="Шрифт" value={st.font} options={FONT_OPTIONS} onChange={v => set({ font: v })} />
         <Color label="Цвет текста" value={st.text_color} onChange={v => set({ text_color: v })} />
         <p className="cs-hint">Шрифт и цвет действуют на заголовок, оси и легенду, если для них не заданы свои.</p>
         <Flag label="Разделять числа по разрядам" value={st.group_digits !== false} onChange={v => set({ group_digits: v ? undefined : false })}
           title="80 000 вместо 80000: подписи осей, значения на графике, таблицы под графиком — в файлах PNG, SVG, PDF, Word и XLSX" />
-      </fieldset>
-      <fieldset>
-        <legend>Легенда</legend>
+      </FormatGroup>
+      <FormatGroup title="Легенда">
         <Choice label="Положение" value={st.legend} options={LEGENDS} onChange={v => set({ legend: v })} auto="авто (снизу)" />
         <Choice label="Шрифт" value={st.legend_font} options={FONT_OPTIONS} onChange={v => set({ legend_font: v })} auto="как у графика" />
         <div className="cs-row">
@@ -232,9 +235,8 @@ export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, s
         </div>
         <Flag label="Рамка легенды" value={st.legend_border} onChange={v => set({ legend_border: v || undefined })} />
         <Color label="Фон легенды" value={st.legend_background} onChange={v => set({ legend_background: v })} />
-      </fieldset>
-      <fieldset>
-        <legend>Сетка</legend>
+      </FormatGroup>
+      <FormatGroup title="Сетка">
         <Choice label="Сетка" value={st.grid} options={GRIDS} onChange={v => set({ grid: v })} />
         <Color label="Цвет сетки" value={st.grid_color} onChange={v => set({ grid_color: v })} />
         <div className="cs-row">
@@ -250,9 +252,8 @@ export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, s
           </div>
           <p className="cs-hint">Дополнительная сетка идёт по дополнительным делениям оси (шаг задаётся у оси).</p>
         </>}
-      </fieldset>
-      <fieldset>
-        <legend>Фон и рамки</legend>
+      </FormatGroup>
+      <FormatGroup title="Фон и рамки">
         <Color label="Фон графика" value={st.background} onChange={v => set({ background: v })} />
         <div className="cs-row">
           <Color label="Рамка графика" value={st.border_color} onChange={v => set({ border_color: v })} />
@@ -263,7 +264,7 @@ export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, s
           <Color label="Рамка области" value={st.plot_border_color} onChange={v => set({ plot_border_color: v })} />
           <Num label="Толщина" value={st.plot_border_width} min={0.2} max={6} step={0.2} onChange={v => set({ plot_border_width: v })} />
         </div>
-      </fieldset>
+      </FormatGroup>
       <AnnotationFields value={st.annotations} set={v => set({ annotations: v })} />
     </>
   )
@@ -317,8 +318,7 @@ export function AxisScaleFields({ id, value: f, set, time, inverseBase, axis }: 
   const hint = time ? '' : fitHint(axis, id === 'x')
   const outlier = time ? undefined : axis?.auto?.hints?.find(h => h.kind === 'outlier')
   return (
-    <fieldset>
-      <legend>Шкала</legend>
+    <FormatGroup title="Шкала">
       <div className="cs-row">
         <Commit key={id + 'min'} label="Минимум" value={f.min} placeholder={time ? 'авто (дата)' : 'авто'} onChange={v => set({ min: v })} />
         <Commit key={id + 'max'} label="Максимум" value={f.max} placeholder={time ? 'авто (дата)' : 'авто'} onChange={v => set({ max: v })} />
@@ -344,7 +344,7 @@ export function AxisScaleFields({ id, value: f, set, time, inverseBase, axis }: 
         </>}
       {!time && <Flag label="Логарифмическая шкала" value={f.log} onChange={v => set({ log: v })} title="Только для положительных значений" />}
       <Flag label="Обратное направление" value={effectiveInverse(inverseBase, f.inverse)} onChange={v => set({ inverse: v })} />
-    </fieldset>
+    </FormatGroup>
   )
 }
 
@@ -357,14 +357,12 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
   }
   return (
     <>
-      {categories && categories.length > 0 && <fieldset>
-        <legend>Подписи категорий</legend>
+      {categories && categories.length > 0 && <FormatGroup title="Подписи категорий">
         <Num label="Перенос строки, знаков в строке" value={f.category_wrap} min={0} max={80} onChange={v => set({ category_wrap: v || undefined })} />
         {categories.slice(0, MAX_RENAMED).map(name => (
           <Commit key={name} label={name} value={f.category_names?.[name]} placeholder={name} onChange={v => rename(name, v)} />))}
-      </fieldset>}
-      <fieldset>
-        <legend>Линия и деления</legend>
+      </FormatGroup>}
+      <FormatGroup title="Линия и деления">
         <Color label="Цвет оси и подписей" value={f.color} onChange={v => set({ color: v })} />
         <Flag label="Показывать линию оси" value={f.line} onChange={v => set({ line: v })} />
         {!time && <Flag label="Числа без минуса (положительные)" value={f.positive} onChange={v => set({ positive: v })} title="Только вид подписей и подсказок: данные не меняются (уровень жидкости ниже моря)" />}
@@ -376,9 +374,8 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
           <Choice label="Основные деления" value={f.ticks} options={TICKS} onChange={v => set({ ticks: v })} />
           <Choice label="Дополнительные" value={f.minor_ticks} options={TICKS} onChange={v => set({ minor_ticks: v })} />
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>Подписи делений</legend>
+      </FormatGroup>
+      <FormatGroup title="Подписи делений">
         {time
           ? <Choice label="Формат даты" value={f.date_format} options={DATE_FORMATS} onChange={v => set({ date_format: v })} />
           : <div className="cs-row">
@@ -394,9 +391,8 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
           <Flag label="Жирный" value={f.tick_bold} onChange={v => set({ tick_bold: v || undefined })} />
           <Flag label="Курсив" value={f.tick_italic} onChange={v => set({ tick_italic: v || undefined })} />
         </div>
-      </fieldset>
-      <fieldset>
-        <legend>Название оси</legend>
+      </FormatGroup>
+      <FormatGroup title="Название оси">
         <div className="cs-row">
           <Num label="Размер" value={f.title_size} min={5} max={30} onChange={v => set({ title_size: v })} />
           <Choice label="Положение" value={f.title_place} options={PLACES} onChange={v => set({ title_place: v })} />
@@ -405,7 +401,7 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
           <Flag label="Жирный" value={f.title_bold} onChange={v => set({ title_bold: v || undefined })} />
           <Flag label="Курсив" value={f.title_italic} onChange={v => set({ title_italic: v || undefined })} />
         </div>
-      </fieldset>
+      </FormatGroup>
     </>
   )
 }
@@ -436,8 +432,7 @@ function LabelPoints({ look, set, points }: { look: Look; set: (p: Partial<Look>
     set({ label_pick: next.length >= points.length ? undefined : next })
   }
   return (
-    <fieldset>
-      <legend>Подписи у точек</legend>
+    <FormatGroup title="Подписи у точек">
       <p className="cs-hint">Подписано точек: {count} из {points.length}. Ручной выбор главнее общего переключателя.</p>
       <div className="cs-actions">
         <button type="button" onClick={() => set({ label_pick: undefined })} disabled={!look.label_pick}>У всех</button>
@@ -454,23 +449,21 @@ function LabelPoints({ look, set, points }: { look: Look; set: (p: Partial<Look>
           {list.length > LIST_LIMIT && <p className="cs-hint">Показаны первые {LIST_LIMIT} из {list.length}: уточните поиск.</p>}
         </div>
       </details>}
-    </fieldset>
+    </FormatGroup>
   )
 }
 
 export function SeriesExtraFields({ value: look, set, marker, labels, trend = false, hatch = false, points }: Setter<Look> & { marker: boolean; labels: boolean; trend?: boolean; hatch?: boolean; points?: string[] }) {
   return (
     <>
-      {marker && <fieldset>
-        <legend>Маркер: граница</legend>
+      {marker && <FormatGroup title="Маркер: граница">
         <Flag label="Полый маркер" value={look.hollow} onChange={v => set({ hollow: v })} />
         <div className="cs-row">
           <Color label="Цвет границы" value={look.marker_border} onChange={v => set({ marker_border: v })} />
           <Num label="Толщина" value={look.marker_border_width} min={0} max={6} step={0.2} onChange={v => set({ marker_border_width: v })} />
         </div>
-      </fieldset>}
-      {labels && <fieldset>
-        <legend>Подписи данных</legend>
+      </FormatGroup>}
+      {labels && <FormatGroup title="Подписи данных">
         <Flag label="Показывать подписи значений" value={look.valueLabels} onChange={v => set({ valueLabels: v })} />
         {look.valueLabels && <>
           <Choice label="Положение" value={look.label_position} options={LABEL_PLACES} onChange={v => set({ label_position: v })} />
@@ -486,15 +479,13 @@ export function SeriesExtraFields({ value: look, set, marker, labels, trend = fa
             <button type="button" onClick={() => set({ label_angle: undefined })} disabled={look.label_angle === undefined}>Авто</button>
           </div>
         </>}
-      </fieldset>}
-      {hatch && <fieldset>
-        <legend>Штриховка</legend>
+      </FormatGroup>}
+      {hatch && <FormatGroup title="Штриховка">
         <Choice label="Рисунок" value={look.hatch} options={HATCHES} auto="нет" onChange={v => set({ hatch: v })} />
         {look.hatch && <Color label="Цвет штриха" value={look.hatch_color} onChange={v => set({ hatch_color: v })} />}
         <p className="cs-hint">Столбцы различаются рисунком, а не только цветом: график читается на чёрно-белой печати.</p>
-      </fieldset>}
-      {trend && <fieldset>
-        <legend>Погрешность</legend>
+      </FormatGroup>}
+      {trend && <FormatGroup title="Погрешность">
         <Choice label="Задание" value={look.err_mode} options={[{ value: 'percent', label: 'В процентах от значения' }, { value: 'abs', label: 'Абсолютное значение' }]}
           auto="в процентах" onChange={v => set({ err_mode: v })} />
         <Num label={look.err_mode === 'abs' ? 'Величина ±' : 'Величина ±, %'} value={look.err_value} min={0} max={1e9} step={look.err_mode === 'abs' ? 1 : 0.5}
@@ -502,9 +493,8 @@ export function SeriesExtraFields({ value: look, set, marker, labels, trend = fa
         {!!look.err_value && <Choice label="Вид" value={look.err_style} options={[{ value: 'bars', label: 'Усы у каждой точки' }, { value: 'band', label: 'Две граничные линии' }]}
           auto="усы" onChange={v => set({ err_style: v })} />}
         <p className="cs-hint">Интервал задаёт инженер вручную: от каждой точки откладывается указанная величина вверх и вниз.</p>
-      </fieldset>}
-      {trend && <fieldset>
-        <legend>Линия тренда</legend>
+      </FormatGroup>}
+      {trend && <FormatGroup title="Линия тренда">
         <Choice label="Вид" value={look.trend} options={TRENDS} auto="нет" onChange={v => set({ trend: v })} />
         {look.trend === 'poly' && <Num label="Степень" value={look.trend_order} min={2} max={6} onChange={v => set({ trend_order: v })} />}
         {look.trend === 'moving' && <Num label="Период, точек" value={look.trend_period} min={2} max={60} onChange={v => set({ trend_period: v })} />}
@@ -516,11 +506,10 @@ export function SeriesExtraFields({ value: look, set, marker, labels, trend = fa
           <Flag label="Уравнение и R² в подписи" value={look.trend_label} onChange={v => set({ trend_label: v })} />
           <p className="cs-hint">R² считается по самому ряду. Логарифм требует x &gt; 0, степень и экспонента — x и y &gt; 0.</p>
         </>}
-      </fieldset>}
-      <fieldset>
-        <legend>Легенда</legend>
+      </FormatGroup>}
+      <FormatGroup title="Легенда">
         <RichField label="Имя в легенде" value={look.legend_name} placeholder="как у ряда" onChange={v => set({ legend_name: v || undefined })} />
-      </fieldset>
+      </FormatGroup>
     </>
   )
 }
@@ -528,8 +517,7 @@ export function SeriesExtraFields({ value: look, set, marker, labels, trend = fa
 /** Тепловая карта: схема и пределы шкалы, числа в ячейках, текст «нет данных», шкала цвета. Те же поля на экране и в файле (atlas/chart_style.py: heat_*). */
 export function HeatFields({ value: st, set }: Setter<ChartStyle>) {
   return (
-    <fieldset>
-      <legend>Тепловая карта</legend>
+    <FormatGroup title="Тепловая карта">
       <Choice label="Цветовая шкала" value={st.heat_scale} options={HEAT_SCALES.map(v => ({ value: v, label: HEAT_LABELS[v] }))} onChange={v => set({ heat_scale: v })} auto="оранжевая" />
       <Flag label="Развернуть шкалу" value={st.heat_reverse} onChange={v => set({ heat_reverse: v || undefined })} />
       <div className="cs-row">
@@ -547,15 +535,14 @@ export function HeatFields({ value: st, set }: Setter<ChartStyle>) {
       <Text label="Текст «нет данных»" value={st.heat_missing} placeholder="как у графика" onChange={v => set({ heat_missing: v || undefined })} />
       <Choice label="Шкала цвета" value={st.heat_bar} options={[{ value: 'right', label: 'Справа' }, { value: 'bottom', label: 'Снизу' }, { value: 'hide', label: 'Скрыть' }]}
         onChange={v => set({ heat_bar: v })} auto="авто" />
-    </fieldset>
+    </FormatGroup>
   )
 }
 
 /** Полосы «скважины × сезоны»: плиток в строке, порядок, число сезонов, легенда, текст и цвет «нет». Те же поля на экране и в файле (strip_*). */
 export function StripFields({ value: st, set }: Setter<ChartStyle>) {
   return (
-    <fieldset>
-      <legend>Полосы скважин</legend>
+    <FormatGroup title="Полосы скважин">
       <Num label="Плиток в строке" value={st.strip_per_row} min={3} max={30} onChange={v => set({ strip_per_row: v })} />
       <Choice label="Порядок плиток" value={st.strip_order} auto="как в данных"
         options={[{ value: 'count', label: 'По числу сезонов (больше — раньше)' }, { value: 'number', label: 'По номеру скважины' }]} onChange={v => set({ strip_order: v })} />
@@ -563,19 +550,18 @@ export function StripFields({ value: st, set }: Setter<ChartStyle>) {
       <Flag label="Легенда под плитками" value={st.strip_legend !== false} onChange={v => set({ strip_legend: v ? undefined : false })} />
       <Text label="Текст «нет ревизии»" value={st.strip_missing} placeholder="как у графика" onChange={v => set({ strip_missing: v || undefined })} />
       <Color label="Цвет квадрата «нет»" value={st.strip_empty_color} onChange={v => set({ strip_empty_color: v })} />
-    </fieldset>
+    </FormatGroup>
   )
 }
 
 /** Столбцы со стопкой и числами в сегментах (классы производительности): порог узкого сегмента, вид выноски, размер чисел. Те же поля на экране и в файле (segment_*). */
 export function SegmentFields({ value: st, set }: Setter<ChartStyle>) {
   return (
-    <fieldset>
-      <legend>Числа в сегментах</legend>
+    <FormatGroup title="Числа в сегментах">
       <Num label="Узкий сегмент: меньше, % высоты стопки" value={st.segment_narrow} min={1} max={30} step={0.5} onChange={v => set({ segment_narrow: v })} />
       <Choice label="Подпись узкого сегмента" value={st.segment_callouts} auto="как у графика"
         options={[{ value: 'box', label: 'Выноска в рамке' }, { value: 'dot', label: 'Точки по числу' }]} onChange={v => set({ segment_callouts: v })} />
       <Num label="Размер чисел" value={st.segment_text_size} min={5} max={30} onChange={v => set({ segment_text_size: v })} />
-    </fieldset>
+    </FormatGroup>
   )
 }

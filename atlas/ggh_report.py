@@ -68,17 +68,18 @@ def format_figure(frame: pd.DataFrame, well: str, style: dict):
     return fit_figure(apply_branch_format(figure, style['doc'])) if style.get('doc') else figure
 
 
-def figure_png(frame: pd.DataFrame, well: str, dpi: int = 200, font: str = 'times', style: dict | None = None) -> bytes:
+def figure_png(frame: pd.DataFrame, well: str, dpi: int = 200, font: str = 'times', style: dict | None = None, scene: list | None = None) -> bytes:
     """График скважины как в скрипте: слева содержание, %, справа газонасыщенность, по 11 меток на каждой оси.
     ``style`` — настройки выгрузки: ``font_size`` (пт, база 12), ``look`` (``excel`` — палитра Office), общие ``title`` / ``angle`` и
     правила наборов данных ``series`` и ручные ``axes`` (``atlas/chart_format.py``): набор — параметр ГГХ или «Газонасыщенность»;
     ``labels`` — свои название графика (с ``{скважина}``) и подписи осей ``title``, ``x``, ``y``, ``y2`` (``atlas/chart_labels.py``)."""
-    if (style or {}).get('doc'):
+    doc = (style or {}).get('doc') or {}
+    if any(doc.get(part) for part in ('chart', 'axes', 'series')):
         from .engine.core.export import figure_bytes
 
         return figure_bytes(format_figure(frame, well, style), 'png', dpi,
                             round(FIG_INCHES[0] * 25.4), round(FIG_INCHES[1] * 25.4),
-                            font=font, font_size=style.get('font_size'), look=style.get('look', 'default'))
+                            font=font, font_size=style.get('font_size'), look=style.get('look', 'default'), scene=scene)
     import matplotlib
     matplotlib.use('Agg')
     import numpy as np
@@ -157,6 +158,9 @@ def figure_png(frame: pd.DataFrame, well: str, dpi: int = 200, font: str = 'time
         if style.get('title') != 'hide':
             ax.set_title((names.get('title') or '').replace('{скважина}', well) or f'Скважина №{well}', fontsize=16 * k, fontweight='bold', pad=20)
         fig.tight_layout()
+        if scene is not None or doc.get('elements'):
+            from .chart_special import _bytes
+            return _bytes(fig, 'png', dpi, scene, doc.get('elements'))
         buf = io.BytesIO()
         fig.savefig(buf, format='png', dpi=dpi, facecolor='white', bbox_inches='tight')   # как в скрипте: без пустых полей
     return buf.getvalue()
@@ -251,7 +255,14 @@ def build_docx(items: list[dict[str, Any]], start: int = 1, section: str = 'В',
     ids = {'n': 0}
     body, media, rels = [], [], []
     # рисунки независимы: рисуем процессами (PXG_WORKERS), страницы собираем подряд
-    figures = parallel.map_figures(figure_png, [(item['frame'], str(item['well']), dpi, font, style) for item in items])
+    from .chart_style import merge_formats
+
+    individual = (style or {}).get('individual') or {}
+    figures = parallel.map_figures(figure_png, [
+        (item['frame'], str(item['well']), dpi, font,
+         {**(style or {}), 'doc': merge_formats((style or {}).get('doc'), individual.get('ГГХ · ' + str(item['well'])))})
+        for item in items
+    ])
     for i, (item, figure) in enumerate(zip(items, figures), 1):
         frame, well = item['frame'], str(item['well'])
         horizon = item.get('horizon') or well_horizon(frame)

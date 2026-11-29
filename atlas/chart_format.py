@@ -292,6 +292,28 @@ def configs(form: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     return found
 
 
+def chart_documents(form: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
+    """Ручное оформление отдельных рисунков, по имени задания в плане выгрузки."""
+    from .chart_style import clean_format
+
+    from .engine.core.export_scene import MOVABLE, kind_of
+
+    raw = form.get('fmt_chart_docs')
+    if not isinstance(raw, Mapping):
+        return {}
+    result = {}
+    for name, value in raw.items():
+        doc = clean_format(value)
+        elements = value.get('elements') if isinstance(value, Mapping) else None
+        if isinstance(elements, Mapping):
+            # Явные нули отменяют у отдельного рисунка сдвиг, унаследованный от ветки.
+            for key, place in elements.items():
+                if isinstance(key, str) and kind_of(key) in MOVABLE and isinstance(place, Mapping) and place.get('dx') == place.get('dy') == 0:
+                    doc.setdefault('elements', {}).setdefault(key[:300], {}).update(dx=0, dy=0)
+        result[name] = doc
+    return result
+
+
 def branch_formats(form: Mapping[str, Any]) -> Dict[str, Dict[str, Any]]:
     """Документы «Формата» по веткам экспорта."""
     from .chart_style import clean_format

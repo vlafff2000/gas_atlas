@@ -578,10 +578,15 @@ def pack_form(form: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def ggh_style(form: Mapping[str, Any], font_size) -> dict[str, Any]:
+def ggh_style(form: Mapping[str, Any], font_size, well: str | None = None) -> dict[str, Any]:
     """Оформление графика ГГХ: наборы данных и оси (``fmt_ggh_*``), подписи (``label_ggh_*``), шрифт и вид."""
+    from .chart_style import merge_formats
+    individual = chart_format.chart_documents(form)
+    doc = chart_format.branch_formats(form).get('ggh')
+    if well is not None:
+        doc = merge_formats(doc, individual.get('ГГХ · ' + well))
     return {**chart_format.for_module(chart_format.configs(form), 'ggh'), 'labels': chart_labels.configs(form).get('ggh', {}),
-            'font_size': font_size, 'look': look_from(form), 'doc': chart_format.branch_formats(form).get('ggh')}
+            'font_size': font_size, 'look': look_from(form), 'doc': doc, 'individual': individual if well is None else {}}
 
 
 def font_from(form: Mapping[str, Any]) -> tuple[str, Any]:
@@ -802,6 +807,18 @@ def routes(projects: Projects) -> list[Route]:
                 'tables': list(plan.tables),
                 'note': '' if plan.jobs else 'Нет графиков в этом выборе; расчетные таблицы доступны для экспорта.'}
 
+    def preview_result(content, scene, form, name):
+        if scene is None:
+            return Response(content, media_type='image/png')
+        import base64
+        from . import chart_qc
+
+        doc = chart_format.chart_documents(form).get(name, {})
+        return {'image': 'data:image/png;base64,' + base64.b64encode(content).decode('ascii'),
+                'scene': [e for e in scene if not e.get('missing')],
+                'missing': [e['id'] for e in scene if e.get('missing')],
+                'checks': chart_qc.check(scene, skip=doc.get('checks', {}).get('skip', ()))}
+
     def preview(request, body):
         form = form_of(body)
         _, plan, _ = need_plan(request.path_params['pid'], form)
@@ -810,8 +827,10 @@ def routes(projects: Projects) -> list[Route]:
             raise Failure(404, 'График не найден. Обновите предпросмотр.')
         _, _, width = files_from(form)
         font, font_size = font_from(form)
-        content = figure_bytes(job.render(), 'png', 150, width, height_from(form), font=font, font_size=font_size, look=look_from(form))   # макет файла при выбранной ширине, 150 DPI
-        return Response(content, media_type='image/png')
+        scene = [] if body.get('scene') is True else None
+        content = figure_bytes(job.render(), 'png', 150, width, height_from(form), font=font, font_size=font_size,
+                               look=look_from(form), scene=scene)
+        return preview_result(content, scene, form, job.name)
 
     def chart(request, body):
         """Тот же график предпросмотра как интерактивный: щелчок по точке исключает её (как в 5.8)."""
@@ -822,14 +841,14 @@ def routes(projects: Projects) -> list[Route]:
         name = str(body.get('chart') or '')
         for_format = body.get('for_format') is True
         if for_format:
-            form = {k: v for k, v in form.items() if not (k.startswith('fmt_') and k.endswith('_doc'))}
+            form = {k: v for k, v in form.items() if not (k.startswith('fmt_') and (k.endswith('_doc') or k == 'fmt_chart_docs'))}
         if body.get('module') == 'ggh':
             from .ggh_report import format_figure
             well = name.removeprefix('ГГХ · ')
             frames = ggh_items(pid, form)
             if well not in frames:
                 raise Failure(404, 'График не найден. Обновите предпросмотр.')
-            return _chart_json(to_chart(format_figure(frames[well], well, ggh_style(form, None)), 'export-ggh', format_keys=True))
+            return _chart_json(to_chart(format_figure(frames[well], well, ggh_style(form, None, well)), 'export-ggh', format_keys=True))
         if body.get('module') == 'pack':
             plan = pack_plan(pid, form)
             name = name.removeprefix(PACK_PREFIX)
@@ -1123,7 +1142,7 @@ def routes(projects: Projects) -> list[Route]:
         options, source, raw = options_from(pack_options(form, data), data)
         if not options['wells']:
             raise Failure(400, 'В проекте нет скважин с эксплуатацией для пакета графиков.')
-        plan = chart_labels.labelled(reporting.plan(source, data.mapping, data.settings, options, raw), pack_form(form))     # подписи и оформление, как у остальных графиков
+        plan = chart_labels.labelled(reporting.plan(source, data.mapping, data.settings, options, raw), pack_form(form), prefix=PACK_PREFIX)     # подписи и оформление, как у остальных графиков
         d = production.periods(source['production'], data.settings['season_start'], data.settings['season_end'])
         meta = metadata(pid, data, options, {})
         pack_font, pack_font_size = font_from(form)
@@ -1330,7 +1349,7 @@ def routes(projects: Projects) -> list[Route]:
         options, source, raw = options_from(pack_options(form, data), data)
         if not options['wells']:
             raise Failure(400, 'В проекте нет скважин с эксплуатацией для пакета графиков.')
-        return chart_labels.labelled(reporting.plan(source, data.mapping, data.settings, options, raw), pack_form(form))
+        return chart_labels.labelled(reporting.plan(source, data.mapping, data.settings, options, raw), pack_form(form), prefix=PACK_PREFIX)
 
     def ggh_items(pid, form):
         from .domain import DatasetKind
@@ -1361,13 +1380,15 @@ def routes(projects: Projects) -> list[Route]:
         pid, form = request.path_params['pid'], form_of(body)
         name = str(body.get('chart') or '')
         font, font_size = font_from(form)
+        scene = [] if body.get('scene') is True else None
         if name.startswith('ГГХ · '):
             frames = ggh_items(pid, form)
             well = name.split(' · ', 1)[1]
             if well not in frames:
                 raise Failure(404, 'График не найден. Обновите предпросмотр.')
-            style = ggh_style(form, font_size)
-            return Response(ggh_report.figure_png(frames[well], well, 150, font if font != 'default' else 'times', style), media_type='image/png')
+            style = ggh_style(form, font_size, well)
+            content = ggh_report.figure_png(frames[well], well, 150, font if font != 'default' else 'times', style, scene)
+            return preview_result(content, scene, form, name)
         job = next((j for j in pack_plan(pid, form).jobs if PACK_PREFIX + j.name == name), None)
         if job is None:
             raise Failure(404, 'График не найден. Обновите предпросмотр.')
@@ -1376,7 +1397,9 @@ def routes(projects: Projects) -> list[Route]:
         except (TypeError, ValueError):
             per_page = PACK_PER_PAGE
         _, (image_w, image_h) = PACK_LAYOUTS.get(per_page, PACK_LAYOUTS[PACK_PER_PAGE])
-        return Response(figure_bytes(job.render(), 'png', 150, image_w, image_h, compact=True, font=font, font_size=font_size, look=look_from(form)), media_type='image/png')
+        content = figure_bytes(job.render(), 'png', 150, image_w, image_h, compact=True, font=font,
+                               font_size=font_size, look=look_from(form), scene=scene)
+        return preview_result(content, scene, form, name)
 
     E = endpoint
     base = '/api/projects/{pid}/export'
