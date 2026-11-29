@@ -509,7 +509,6 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const style = choices.style
   function formatSections(module: string): FormatSection[] {
     if (!choices) return []
-    const branch = styleRows([module], choices)
     const sections: FormatSection[] = []
     if (module !== 'object_pressure') {
       sections.push({ id: 'data', label: 'Построение', content: <div className="param-bar flat">
@@ -537,14 +536,6 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
           adoptPanels={adoptPanels} {...F} />}
       </div> })
     }
-    if (branch.length) sections.push({ id: 'branch', label: 'Оформление ветки', content: <>
-      {!formatPreview && <button type="button" disabled={!modules.includes(module) || busy !== null || (module === 'pack' && packNoSeasons)}
-        onClick={() => editBranchFormat(module, previewModule === module ? chart : undefined)}>Открыть график для настройки</button>}
-      {formatOpen && error && <p className="note warning" role="alert">{error}</p>}
-      <ChartLabels {...F} modules={branch} projectId={project.id} ready={readyPlan} />
-      <AxisSettings {...F} modules={branch} />
-      <ChartFormat {...F} modules={branch} projectId={project.id} ready={readyPlan} />
-    </> })
     sections.push({ id: 'common', label: 'Все графики пакета', content: <>
       <div className="param-bar">
         <Section title="Общие параметры файлов">
@@ -665,7 +656,9 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
       </div>
 
       {formatOpen && !formatPreview && <ExportFormatDialog subtitle={styleLabel(current, choices)}
-        sections={formatSections(current)} onClose={() => setFormatOpen(false)} />}
+        sections={formatSections(current)} onClose={() => setFormatOpen(false)}
+        onChart={styleRows([current], choices).length && modules.includes(current) ? () => editBranchFormat(current) : undefined}
+        chartBusy={busy !== null} error={error} />}
       {formatPreview && (() => {
         const fmt = branchFormat(formatPreview.module)
         const name = formatPreview.name
@@ -677,6 +670,8 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
         return <FormatPane chart={example} element={formatElement} onElement={setFormatElement}
           scope={formatScope} onScope={s => setFormatScope(s === 'chart' ? 'chart' : 'type')}
           scopeLabel={name ? undefined : fmt.label} scopes={name ? [['chart', 'Этот график'], ['type', fmt.label]] : undefined}
+          labels={!individual && styleRows([formatPreview.module], choices).length
+            ? <ChartLabels {...F} modules={[formatPreview.module]} projectId={project.id} ready={readyPlan} /> : undefined}
           seriesScopeHint={!individual ? fmt.seriesScopeHint : undefined} allYFit={fmt.allYFit}
           additionalSeries={fmt.additionalSeries} sections={formatSections(formatPreview.module)}
           doc={doc} onDoc={update} colorOf={colorOf(example)} looks={doc.series ?? {}}
@@ -1402,35 +1397,6 @@ function styleLabel(m: string, choices: ExportChoices): string {
   return m === 'ggh' ? 'ГГХ' : m === 'gis' ? 'ГИС и ГВК' : m === 'pack' ? 'Пакет по фонду' : choices.modules.find(x => x.id === m)?.label ?? m
 }
 
-function AxisSettings({ form, set, choices, modules }: FieldProps & { modules: string[] }) {
-  const rows = styleRows(modules, choices)
-  const label = (m: string) => styleLabel(m, choices)
-  return (
-    <details className="table-block">
-      <summary className="block-head"><h3>Оси: границы и деления</h3></summary>
-      <p className="muted pad">Для каждого типа графиков можно задать минимум, максимум, основное и дополнительное деление осей X, Y и дополнительной Y (справа).
-        Пустое поле — автоматически. Сетка делений начинается с минимума. Для оси X с датами включите «Даты»: границы вводятся датами (дд.мм.гггг),
-        деления — единицей (год, месяц, день) и количеством. Работает в предпросмотре, архиве, Word и пакете по фонду; сохраняется в шаблоне.</p>
-      <div className="param-bar flat">
-        {rows.map(m => {
-          const f = 'fmt_' + m + '_axes', ui = f + '_ui'
-          let spec: AxesSpec = {}
-          try { spec = JSON.parse((form[ui] as string | undefined) || '{}') } catch { spec = {} }
-          const edit = (axis: 'x' | 'y' | 'y2', patch: AxisSpec) => {
-            const next = { ...spec, [axis]: { ...spec[axis], ...patch } }
-            set(ui, JSON.stringify(next)); set(f, axesPayload(next))
-          }
-          return (
-            <Section key={m} title={label(m)}>
-              <AxesEditor spec={spec} onEdit={edit} />
-            </Section>
-          )
-        })}
-      </div>
-    </details>
-  )
-}
-
 /** Вкладка «Отдельные графики»: у одного графика из семейства свои цвета и наборы данных, пределы и деления осей (поле ``fmt_overrides``,
  *  черновик — ``fmt_overrides_ui``). Типовое оформление остаётся у остальных графиков. */
 interface OwnFormat { series?: SeriesRule[]; axes?: AxesSpec }
@@ -1550,43 +1516,6 @@ function RulesEditor({ rules, names, save }: { rules: SeriesRule[]; names: strin
   )
 }
 
-/** Толщина линии, размер маркеров, цвет и скрытие для каждого набора данных (кривой) — отдельно по типам графиков. */
-function ChartFormat({ form, set, choices, modules, projectId, ready }: FieldProps & { modules: string[]; projectId: string; ready: boolean }) {
-  const [names, setNames] = useState<Record<string, string[]>>({})
-  const [open, setOpen] = useState(false)
-  const rows = styleRows(modules, choices)
-  const label = (m: string) => styleLabel(m, choices)
-  useEffect(() => {      // подсказки: названия наборов данных в первых графиках каждого типа
-    if (!open) return
-    let alive = true
-    exportApi.series(projectId, form).then(r => alive && setNames(r.series)).catch(() => undefined)
-    return () => { alive = false }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, ready, JSON.stringify(form.modules), projectId])
-  return (
-    <details className="table-block" onToggle={e => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary className="block-head"><h3>Наборы данных: линии, маркеры и цвета</h3></summary>
-      <p className="muted pad">Для каждого типа графиков можно настроить отдельные кривые: выберите набор данных из списка (названия считываются из графиков),
-        затем цвет, толщину линии (0 — без линии, остаются только маркеры), размер маркеров в пунктах (0 — без маркеров) или «скрыть». Пустое поле — как в графике.
-        Правило действует на все кривые, в названии которых есть эта часть. Работает в предпросмотре, архиве, Word, пакете по фонду и ГГХ; сохраняется в шаблоне.</p>
-      <div className="param-bar flat">
-        {rows.map(m => {
-          const f = 'fmt_' + m + '_series'
-          let rules: SeriesRule[] = []
-          try { rules = JSON.parse((form[f] as string | undefined) || '[]') } catch { rules = [] }
-          const save = (next: SeriesRule[]) => set(f, next.length ? JSON.stringify(next) : '')
-          return (
-            <Section key={m} title={label(m)}>
-              <div className="field wide">
-                <RulesEditor rules={rules} names={names[m === 'pack' ? 'production' : m] ?? []} save={save} />
-              </div>
-            </Section>
-          )
-        })}
-      </div>
-    </details>
-  )
-}
 
 /** Полное оформление графиков вкладки: те же поля, что у «Любого графика» (заголовок, шрифты, легенда, сетка, фон, оси).
  *  Хранится одним полем ``fmt_style`` (JSON) и применяется ко всем графикам выгрузки. */

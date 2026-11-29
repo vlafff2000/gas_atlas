@@ -93,11 +93,14 @@ export function FormatSections({ sections, selected, onSelect }: {
   ))}</>
 }
 
-export function ExportFormatDialog({ subtitle, sections, onClose }: {
+export function ExportFormatDialog({ subtitle, sections, onClose, onChart, chartBusy, error }: {
   subtitle: string; sections: FormatSection[]; onClose: () => void
+  onChart?: () => void; chartBusy?: boolean; error?: string | null
 }) {
   const [selected, setSelected] = useState(sections[0]?.id ?? '')
   return <Dialog title="Формат" subtitle={subtitle} onClose={onClose} dockRight>
+    {onChart && <div className="cs-actions"><button type="button" disabled={chartBusy} onClick={onChart}>Настроить график, оси и ряды</button></div>}
+    {error && <p className="note warning" role="alert">{error}</p>}
     <div className="cs-body export-format">
       <ul className="cs-list"><FormatSections sections={sections} selected={selected} onSelect={setSelected} /></ul>
       <div className="cs-editor export-format-fields">{sections.find(section => section.id === selected)?.content ?? sections[0]?.content}</div>
