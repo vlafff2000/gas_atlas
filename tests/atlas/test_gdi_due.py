@@ -80,6 +80,8 @@ def test_module_runs_and_empty_project_is_a_note():
     result = GdiDueModule().run(data(), PARAMS)
     table = next(t for t in result.tables if t.id == 'gdi-due').frame
     assert table.well.tolist()[0] in {'2', '3', '4'} and len(table) == 4
+    stale = next(t for t in result.tables if t.id == 'gdi-no-5y')
+    assert 'repair_group' in stale.frame.columns
     empty = GdiDueModule().run(Data({}), PARAMS)
     assert not empty.tables and empty.notes
 

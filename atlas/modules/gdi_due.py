@@ -277,7 +277,7 @@ def choose(table: pd.DataFrame, mask: pd.Series, add: list[str], remove: list[st
 def stale_table(table: pd.DataFrame, studies: pd.DataFrame, gdi: pd.DataFrame, params: dict[str, Any]) -> pd.DataFrame:
     """Скважины без ГДИ дольше порога: учитываются все исследования, даже плохие; a, b, R² — расчётные по последнему исследованию."""
     today = pd.Timestamp(params.get('today') or pd.Timestamp.today().normalize())
-    out = table[['well', 'group']].copy()
+    out = table[['well', 'group', 'repair_group']].copy()
     dates = pd.to_datetime(gdi.date) if not gdi.empty and 'date' in gdi else pd.Series(dtype='datetime64[ns]')
     last = dates.groupby(gdi.well.astype(str)).max() if len(dates) else pd.Series(dtype='datetime64[ns]')
     out['last_any'] = out.well.map(last) if len(last) else pd.NaT
