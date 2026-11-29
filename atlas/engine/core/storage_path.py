@@ -30,6 +30,26 @@ def project_dirs(path: Path) -> List[Path]:
         return []
 
 
+def project_id(folder: Path) -> str:
+    try:
+        manifest = json.loads((folder / 'manifest.json').read_text(encoding='utf-8'))
+        return str(manifest.get('id') or folder.name)
+    except (OSError, ValueError, AttributeError):
+        return folder.name
+
+
+def project_folder(root: Path, pid: str) -> Path:
+    direct = Path(root) / 'projects' / pid
+    if (direct / 'manifest.json').is_file() and project_id(direct) == pid:
+        return direct
+    found = next((folder for folder in project_dirs(root) if project_id(folder) == pid), None)
+    if found is not None:
+        return found
+    if (direct / 'manifest.json').exists():
+        raise FileNotFoundError(pid)
+    return direct
+
+
 def has_projects(path: Path) -> bool:
     return bool(project_dirs(path))
 
@@ -49,27 +69,29 @@ def candidates(root: Path, project: Optional[Path] = None) -> List[Path]:
     """Возможные папки проектов: общая папка единого архива и ``storage`` рядом с программой."""
     root = Path(root)
     if project is None:
-        project = Path(os.environ.get('PXG_PROJECT') or root / 'Проект')
-    return [Path(project) / 'Атлас', root / 'storage']
+        configured = os.environ.get('PXG_PROJECT')
+        parents = [Path(configured)] if configured else [root / 'Project', root / 'Проект']
+    else:
+        parents = [Path(project)]
+    shared = [folder / name for folder in parents for name in ('Atlas', 'Атлас')]
+    return [*shared, root / 'storage']
 
 
 def resolve(root: Path, project: Optional[Path] = None, unified: Optional[bool] = None) -> Path:
-    """Папка проектов Атласа. ``project`` — общая папка «Проект» (меню ПХГ); ``unified`` — запуск из меню единого архива (по
-    умолчанию: задан ``PXG_PROJECT`` или ``project``)."""
-    root = Path(root)
+    """Выбирает хранилище по наличию проектов, включая старые папки."""
     explicit = os.environ.get('GAS_ATLAS_STORAGE', '').strip()
     if explicit:
         return Path(explicit)
-    shared, legacy = candidates(root, project)
-    filled = [p for p in (shared, legacy) if has_projects(p)]
+    paths = candidates(root, project)
+    filled = [p for p in paths if has_projects(p)]
     if filled:
-        return max(filled, key=last_activity) if len(filled) == 2 else filled[0]
-    for existing in (shared, legacy):
+        return max(filled, key=last_activity)
+    for existing in paths:
         if existing.is_dir():
             return existing
     if unified is None:
         unified = project is not None or bool(os.environ.get('PXG_PROJECT'))
-    return shared if unified else legacy
+    return paths[0] if unified else paths[-1]
 
 
 def others(chosen: Path, root: Path, project: Optional[Path] = None) -> List[Path]:
@@ -91,9 +113,18 @@ def adopt(chosen: Path, sources: Iterable[Path]) -> List[str]:
         except (OSError, ValueError, TypeError):
             done = set()
         for folder in project_dirs(source):
-            pid = folder.name
-            target = chosen / 'projects' / pid
-            if pid in done or target.exists():
+            pid = project_id(folder)
+            if pid in done:
+                continue
+            try:
+                if (project_folder(chosen, pid) / 'manifest.json').exists():
+                    continue
+            except FileNotFoundError:
+                pass
+            target = chosen / 'projects' / folder.name
+            if target.exists():
+                target = chosen / 'projects' / pid
+            if target.exists():
                 continue
             tmp = target.with_name(pid + '.adopting')
             try:

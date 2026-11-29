@@ -166,6 +166,7 @@ class Projects:
         self.store = Store(root)
         if Path(root).resolve() == STORAGE and not os.environ.get('GAS_ATLAS_STORAGE'):
             storage_path.adopt(STORAGE, storage_path.others(STORAGE, ROOT))      # проекты второй папки хранения не теряются
+        self.store.migrate_uuid_folders()
         self.warm = warm        # после открытия большого проекта готовить суточный набор «Поскважинного анализа» в фоне
         self._lock = threading.RLock()
         self._frames: OrderedDict[tuple, FrameCache] = OrderedDict()

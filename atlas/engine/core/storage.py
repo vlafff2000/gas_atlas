@@ -5,6 +5,7 @@ import datetime as dt
 import hashlib
 import io
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -17,6 +18,7 @@ import pyarrow as pa
 import pandas as pd
 import portalocker
 from .config import DEFAULT_SETTINGS, STORAGE, VERSION
+from .storage_path import project_folder
 
 def _keep_snapshots():
     try: return max(2,int(os.environ.get('GAS_ATLAS_SNAPSHOTS','10')))
@@ -32,6 +34,16 @@ def atomic_json(path, value):
 def clean_object(value):
     """Объект (ПХГ), к которому относится проект: произвольное название; пусто — не задан (показывается название проекта)."""
     return ' '.join(str(value or '').split())[:120]
+
+def project_name(name):
+    name = name.strip()[:120].rstrip()
+    if not name or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name.endswith('.') or name in ('.', '..'):
+        raise ValueError('Введите название, допустимое для папки проекта.')
+    device = name.split('.', 1)[0].upper()
+    if device in {'CON', 'PRN', 'AUX', 'NUL'} or re.fullmatch(r'(COM|LPT)[1-9¹²³]', device):
+        raise ValueError('Это имя зарезервировано Windows. Выберите другое название проекта.')
+    return name
+
 
 class Store:
     def __init__(self, root=STORAGE):
@@ -52,7 +64,7 @@ class Store:
     def path(self,pid):
         if not isinstance(pid,str) or len(pid)!=32 or any(c not in '0123456789abcdef' for c in pid):
             raise ValueError('Некорректный идентификатор проекта')
-        return self.projects/pid
+        return project_folder(self.root, pid)
 
     def event(self,pid,action,details):
         with self.db() as db:
@@ -70,15 +82,25 @@ class Store:
             except (ValueError,OSError): continue
         return sorted(out,key=lambda x:x['updated'],reverse=True)
 
-    def create(self,name,demo=False,obj=''):
-        name=name.strip()
-        if not name: raise ValueError('Введите название проекта')
-        pid=uuid.uuid4().hex; path=self.path(pid); path.mkdir()
-        (path/'snapshots').mkdir(); (path/'originals').mkdir()
-        manifest={'id':pid,'name':name[:120],'demo':demo,'version':VERSION,'revision':0,
-                  'updated':dt.datetime.now(dt.timezone.utc).isoformat(),'tables':{},'snapshot':None,
-                  'settings':dict(DEFAULT_SETTINGS),'groups':{},'imports':[],'object':clean_object(obj)}
-        atomic_json(path/'manifest.json',manifest); self.event(pid,'Создание',{'name':name})
+    def create(self, name, demo=False, obj=''):
+        name = project_name(name)
+        pid = uuid.uuid4().hex
+        with portalocker.Lock(str(self.root / '.project-names.lock'), timeout=30):
+            base = name
+            number = 2
+            while any(folder.name.casefold() == name.casefold() for folder in self.projects.iterdir()):
+                suffix = f' ({number})'
+                name = base[:120-len(suffix)].rstrip() + suffix
+                number += 1
+            path = self.projects / name
+            path.mkdir()
+            (path / 'snapshots').mkdir()
+            (path / 'originals').mkdir()
+            manifest = {'id': pid, 'name': name, 'demo': demo, 'version': VERSION, 'revision': 0,
+                        'updated': dt.datetime.now(dt.timezone.utc).isoformat(), 'tables': {}, 'snapshot': None,
+                        'settings': dict(DEFAULT_SETTINGS), 'groups': {}, 'imports': [], 'object': clean_object(obj)}
+            atomic_json(path / 'manifest.json', manifest)
+        self.event(pid, 'Создание', {'name': name})
         return pid
 
     def manifest(self,pid):
@@ -94,7 +116,12 @@ class Store:
     @contextlib.contextmanager
     def lock(self,pid):
         # Native file locks on Windows and POSIX; released on process exit.
-        with portalocker.Lock(str(self.path(pid)/'.lock'),mode='a',timeout=30):
+        path = self.path(pid)
+        if not path.is_dir():
+            raise FileNotFoundError(pid)
+        locks = self.root / 'project_locks'
+        locks.mkdir(exist_ok=True)
+        with portalocker.Lock(str(locks / (pid + '.lock')), mode='a', timeout=30):
             yield
 
     def commit(self,pid,frames=None,settings=None,groups=None,imports=None,expected=None,action='Сохранение',details=None):
@@ -243,15 +270,51 @@ class Store:
         self.commit(pid,{'production':d},settings=settings,groups=groups,action='Перенос проекта версии 1')
         return pid
 
-    def rename(self,pid,name,expected=None):
-        name=name.strip()
-        if not name:raise ValueError('Введите название проекта')
-        with self.lock(pid):
-            m=self.manifest(pid)
-            if expected is not None and m['revision']!=expected:raise ValueError('Проект изменен. Обновите страницу.')
-            old=m['name'];m['name']=name[:120];m['revision']+=1;m['updated']=dt.datetime.now(dt.timezone.utc).isoformat()
-            atomic_json(self.path(pid)/'manifest.json',m)
-            self.event(pid,'Переименование',{'before':old,'after':m['name']})
+    def migrate_uuid_folders(self):
+        """Move legacy project folders in place while keeping their public IDs."""
+        for manifest_file in self.projects.glob('*/manifest.json'):
+            pid = manifest_file.parent.name
+            if not re.fullmatch(r'[0-9a-f]{32}', pid):
+                continue
+            try:
+                manifest = json.loads(manifest_file.read_text(encoding='utf-8'))
+                name = manifest.get('name')
+                if manifest.get('id') == pid and isinstance(name, str) and name != pid:
+                    self.rename(pid, name, manifest['revision'])
+            except (OSError, ValueError, KeyError, portalocker.exceptions.LockException) as exc:
+                logging.getLogger(__name__).warning('Папка проекта %s оставлена на прежнем месте: %s', pid, exc)
+
+    def rename(self, pid, name, expected=None):
+        name = project_name(name)
+        with self.lock(pid), portalocker.Lock(str(self.root / '.project-names.lock'), timeout=30):
+            source = self.path(pid)
+            manifest = self.manifest(pid)
+            if expected is not None and manifest['revision'] != expected:
+                raise ValueError('Проект изменен. Обновите страницу.')
+            target = self.projects / name
+            if any(folder.name.casefold() == name.casefold() and folder != source for folder in self.projects.iterdir()):
+                raise ValueError('Папка проекта с таким именем уже существует.')
+            old = manifest['name']
+            manifest.update(name=name, revision=manifest['revision'] + 1, updated=dt.datetime.now(dt.timezone.utc).isoformat())
+            moved = target.name != source.name
+            if moved:
+                if target == source:
+                    temporary = self.projects / (pid + '.rename-' + uuid.uuid4().hex)
+                    source.rename(temporary)
+                    try:
+                        temporary.rename(target)
+                    except OSError:
+                        temporary.rename(source)
+                        raise
+                else:
+                    source.rename(target)
+            try:
+                atomic_json(target / 'manifest.json', manifest)
+            except OSError:
+                if moved:
+                    target.rename(source)
+                raise
+            self.event(pid, 'Переименование', {'before': old, 'after': name})
 
     def set_object(self,pid,obj,expected=None):
         obj=clean_object(obj)
