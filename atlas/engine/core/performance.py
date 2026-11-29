@@ -123,10 +123,15 @@ def prepare_table(raw,module,settings,token):
 
 class Project:
     def __init__(self,root,pid,snapshot,tables):
-        self.path=Path(root)/'projects'/pid/'snapshots'/str(snapshot)
+        self.root, self.pid, self.snapshot = root, pid, snapshot
         self.names=tuple(tables);self.token=signature([root,pid,snapshot]);self.lock=threading.RLock()
         self._raw={};self._views=OrderedDict();self._catalog=None
         self._memory={};self.disk_reads=0;self.view_builds=0;self.view_hits=0;self._ram_signature=None;self._estimated=None
+
+    @property
+    def path(self):
+        from .storage_path import project_folder
+        return project_folder(Path(self.root), self.pid) / 'snapshots' / str(self.snapshot)
 
     def raw(self,module):
         with self.lock:

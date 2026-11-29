@@ -38,7 +38,8 @@ APPS = [
 
 def project_dir(root: Path = ROOT) -> Path:
     """Общая папка проекта: PXG_PROJECT или «Проект» рядом с программой."""
-    return Path(os.environ.get('PXG_PROJECT') or root / 'Проект').resolve()
+    legacy = root / 'Проект'
+    return Path(os.environ.get('PXG_PROJECT') or (legacy if legacy.is_dir() and not (root / 'Project').exists() else root / 'Project')).resolve()
 
 
 def app_url(app: App) -> str:
@@ -48,14 +49,20 @@ def app_url(app: App) -> str:
 def project_env(apps: List[App], project: Path, root: Path = ROOT) -> Dict[str, str]:
     """Переменные окружения, по которым приложения кладут данные в одну папку и знают адреса друг друга."""
     urls = {a.id: app_url(a) for a in apps}
+
+    def app_folder(name, legacy):
+        current, old = project / name, project / legacy
+        return old if old.is_dir() and not current.exists() else current
+
+    maps = app_folder('Maps', 'Карты_ГСП')
     return {
         'PXG_PROJECT': str(project),
         'GAS_ATLAS_STORAGE': str(storage_path.resolve(root, project, unified=True)),  # тот же выбор, что у Атласа при прямом запуске
         'GAS_ATLAS_LOGS': str(project / 'logs'),
         'PXG_RUNS_DIR': str(project / 'pxg_runs'),
-        'GSP_MAPS_HOME': str(project / 'Карты_ГСП'),
-        'GSP_MAPS_CACHE': str(project / 'Карты_ГСП' / 'cache'),
-        'SCHEDULE_PXG_PROJECT': str(project / 'Скедул'),
+        'GSP_MAPS_HOME': str(maps),
+        'GSP_MAPS_CACHE': str(maps / 'cache'),
+        'SCHEDULE_PXG_PROJECT': str(app_folder('Schedule', 'Скедул')),
         'PXG_APP_URLS': json.dumps(urls, ensure_ascii=False),
         'PXG_MAPS_URL': urls.get('maps', ''),
         'PYTHONNOUSERSITE': '1',

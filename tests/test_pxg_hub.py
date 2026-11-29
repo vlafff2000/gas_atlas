@@ -22,9 +22,10 @@ FAKE = ['-c', 'import http.server,sys;http.server.HTTPServer(("127.0.0.1",int(sy
 
 def test_env_shares_one_project_folder(tmp_path):
     env = project_env(APPS, tmp_path / 'P', root=tmp_path)
-    assert env['GAS_ATLAS_STORAGE'] == str(tmp_path / 'P' / 'Атлас')
+    assert env['GAS_ATLAS_STORAGE'] == str(tmp_path / 'P' / 'Atlas')
     assert env['PXG_RUNS_DIR'] == str(tmp_path / 'P' / 'pxg_runs')
-    assert env['SCHEDULE_PXG_PROJECT'].startswith(str(tmp_path / 'P'))
+    assert env['SCHEDULE_PXG_PROJECT'] == str(tmp_path / 'P' / 'Schedule')
+    assert env['GSP_MAPS_HOME'] == str(tmp_path / 'P' / 'Maps')
     urls = json.loads(env['PXG_APP_URLS'])
     assert set(urls) == {'atlas', 'base', 'maps', 'schedule', 'finder', 'ocr'} and env['PXG_MAPS_URL'] == urls['maps']
     assert len({a.port for a in APPS}) == 6

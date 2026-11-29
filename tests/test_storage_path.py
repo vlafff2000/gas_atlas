@@ -49,10 +49,10 @@ def test_old_storage_with_projects_stays(tmp_path):
 
 def test_fresh_install_choice(tmp_path):
     assert sp.resolve(tmp_path) == tmp_path / 'storage'                       # отдельный Атлас
-    assert sp.resolve(tmp_path, tmp_path / 'P', unified=True) == tmp_path / 'P' / 'Атлас'   # меню единого архива
+    assert sp.resolve(tmp_path, tmp_path / 'P', unified=True) == tmp_path / 'P' / 'Atlas'   # меню единого архива
     os.environ['PXG_PROJECT'] = str(tmp_path / 'Q')
     try:
-        assert sp.resolve(tmp_path) == tmp_path / 'Q' / 'Атлас'               # переменная меню ПХГ
+        assert sp.resolve(tmp_path) == tmp_path / 'Q' / 'Atlas'               # переменная меню ПХГ
     finally:
         del os.environ['PXG_PROJECT']
 
@@ -94,3 +94,10 @@ def test_user_data_check_for_archives(tmp_path):
     (tmp_path / 'storage').mkdir()
     with pytest.raises(SystemExit, match='данные пользователя'):
         bp.check_no_user_data(tmp_path)
+
+
+def test_empty_latin_default_does_not_hide_cyrillic_storage(tmp_path):
+    (tmp_path / 'Project' / 'Atlas').mkdir(parents=True)
+    old = tmp_path / 'Проект' / 'Атлас'
+    make_project(old, 'a' * 32)
+    assert sp.resolve(tmp_path) == old

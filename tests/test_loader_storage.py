@@ -135,3 +135,24 @@ def test_gdi_file_with_only_a_and_b_columns(tmp_path):
     p=put(tmp_path,'Скважина;Дата;a;b\n31;10.12.2021;0,7;0,012\n31;10.12.2022;0,8;0,012\n')
     r=load_file(p); d=r.frames['gdi']
     assert r.rejected==0 and len(d)==2 and d.q.isna().all() and d.dp2.isna().all() and list(d.a_db)==[0.7,0.8]
+
+
+def test_named_atlas_folder_keeps_project_id_on_rename(tmp_path):
+    from atlas.engine.core.performance import Project
+
+    store = Store(tmp_path / 'store')
+    pid = store.create('Касимовское ПХГ')
+    folder = store.path(pid)
+    assert folder.name == 'Касимовское ПХГ'
+    store.commit(pid, {'production': demo_frames()['production']})
+    manifest = store.manifest(pid)
+    data = Project(store.root, pid, manifest['snapshot'], manifest['tables'])
+    legacy = folder.with_name(pid)
+    folder.rename(legacy)
+    assert store.path(pid) == legacy
+    store.migrate_uuid_folders()
+    assert store.path(pid) == folder and not legacy.exists()
+    store.rename(pid, 'Проект 2026')
+    assert store.manifest(pid)['id'] == pid
+    assert store.path(pid).name == 'Проект 2026'
+    assert not data.raw('production').empty
