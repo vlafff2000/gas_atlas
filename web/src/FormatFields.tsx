@@ -208,6 +208,7 @@ export function ChartStyleFields({ value: st, set, title, fresh, heat, strips, s
       {segments && <SegmentFields value={st} set={set} />}
       {fresh && <FreshColorsFields value={st.fresh_colors} set={v => set({ fresh_colors: v })} />}
       <FormatGroup title="Заголовок">
+        <Flag label="Показывать заголовок" value={st.title_visible !== false} onChange={v => set({ title_visible: v })} />
         {title}
         <RichField label="Подзаголовок" value={st.subtitle} placeholder="нет" onChange={v => set({ subtitle: v || undefined })} />
         <Choice label="Шрифт" value={st.title_font} options={FONT_OPTIONS} onChange={v => set({ title_font: v })} auto="как у графика" />
@@ -393,6 +394,7 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
         </div>
       </FormatGroup>
       <FormatGroup title="Название оси">
+        <Flag label="Показывать название оси" value={f.title_visible !== false} onChange={v => set({ title_visible: v })} />
         <div className="cs-row">
           <Num label="Размер" value={f.title_size} min={5} max={30} onChange={v => set({ title_size: v })} />
           <Choice label="Положение" value={f.title_place} options={PLACES} onChange={v => set({ title_place: v })} />

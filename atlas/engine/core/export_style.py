@@ -286,7 +286,10 @@ def apply_style(f, ax, rights: Mapping[str, Any], style: Mapping[str, Any], titl
     text_color = chart.get('text_color')
 
     # график: заголовок
-    if any(key in chart for key in ('title_font', 'title_size', 'title_bold', 'title_color', 'title_align', 'font', 'text_color')):
+    if chart.get('title_visible') is False:
+        for place in ('left', 'center', 'right'):
+            ax.set_title('', loc=place)
+    elif any(key in chart for key in ('title_font', 'title_size', 'title_bold', 'title_color', 'title_align', 'font', 'text_color')):
         align = chart.get('title_align', 'left')
         for place in ('left', 'center', 'right'):        # у matplotlib три независимых заголовка: старый стирать, иначе названия двоятся
             ax.set_title('', loc=place)
@@ -393,6 +396,8 @@ def apply_style(f, ax, rights: Mapping[str, Any], style: Mapping[str, Any], titl
         elif spec.get('title_place') == 'end':
             axis.set_label_coords(1.0, -0.08)
             axis.label.set_horizontalalignment('right')
+        if spec.get('title_visible') is False:
+            axis.label.set_visible(False)
         if 'title_size' in spec:
             axis.label.set_fontsize(spec['title_size'])
         if font:
