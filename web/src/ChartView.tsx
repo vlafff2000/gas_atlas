@@ -67,7 +67,7 @@ interface Props {
   chart: Chart
   /** Оформление одного графика (страница выгрузки): вместо оформления проекта на график ложится этот документ, панель «Формат» правит его.
    *  Оформление проекта на графике уже есть (его наложил сервер). */
-  format?: { doc: ChartFormat; onDoc: (doc: ChartFormat) => void; label: string; seriesScopeHint?: string; labels?: React.ReactNode; allYFit?: boolean; additionalSeries?: readonly Series[] }
+  format?: { open?: (element: FormatElement) => void; doc: ChartFormat; onDoc: (doc: ChartFormat) => void; label: string; seriesScopeHint?: string; labels?: React.ReactNode; allYFit?: boolean; additionalSeries?: readonly Series[] }
   /** Тип графика — id модуля: оформление проекта для этого типа (settings.chart_formats.types) ложится поверх темы. */
   module?: string
   /** Мини-вариант (подсказка на карте, карточка): без заголовка, кнопок, легенды и навигатора; высота — переменная --chart-h (104px по умолчанию). Подсказка, перекрестие и зум остаются теми же. */
@@ -724,15 +724,18 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
   const setScope = (v: FormatScope) => formatScope.set(v)
   const over = useRef(false)                            // указатель над этим графиком: Ctrl+1 открывает формат именно его
   /** Формат выбранного элемента (двойной щелчок, правая кнопка, Ctrl+1): панель открывается на нём, график остаётся виден. */
-  const openFormat = (el: FormatElement) => { setElement(el); setSettings(true) }
+  const openFormat = (el: FormatElement) => {
+    if (format?.open) { format.open(el); return }
+    setElement(el); setSettings(true)
+  }
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!over.current || !(e.ctrlKey || e.metaKey) || e.key !== '1' || compact) return
-      e.preventDefault(); setSettings(true)
+      e.preventDefault(); state.current.openFormat(element)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [compact])
+  }, [compact, element])
   const thinned = given.series.map((s, i) => [s, i] as const).filter(([s]) => s.total > s.x.length)
   const state = useRef({
     ranges: NO_RANGES as Manual, steps: NO_STEPS as Steps, setSteps: (() => {}) as (s: Steps) => void, setRanges: (() => {}) as (r: Manual) => void, openEditor: (() => {}) as (a: AxisName) => void, openFormat: (() => {}) as (e: FormatElement) => void, fitY: (() => {}) as () => void, lastChart: null as Chart | null,
@@ -1759,7 +1762,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
             </span>}
           </>}
           {!chart.id.startsWith('builder') && <span className="chart-tools">
-            <button type="button" className={'icon' + (settings ? ' on' : '')} aria-pressed={settings} onClick={() => setSettings(v => !v)}
+            <button type="button" className={'icon' + (settings ? ' on' : '')} aria-pressed={settings} onClick={() => settings ? setSettings(false) : openFormat(element)}
               title="Формат графика: заголовок, легенда, сетка, оси, цвет и маркеры рядов — как в Excel">
               <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.9M8 12.3v1.9M1.8 8h1.9M12.3 8h1.9M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3" /></svg>
             </button>

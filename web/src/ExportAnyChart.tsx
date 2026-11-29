@@ -1,14 +1,12 @@
 // Экспорт → «Любой график»: выбрать график любого раздела и выгрузить его с полной ручной настройкой (atlas/export_any.py).
 // Пустое поле — «авто» (как задал модуль): всё, что поменял инженер, главнее.
 // Выбор и настройки каждого графика хранятся в проекте (``settings.export_any``); график без своих настроек берёт вид с экрана.
-import { createPortal } from 'react-dom'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { saveFileWithPicker } from './desktopDownload'
 import { api, defaults, type Chart, type ModuleSpec, type Params, type Project } from './api'
 import { ChartView, colorOf } from './ChartView'
-import { FormatPane, type FormatElement } from './FormatPane'
-import type { AxisFormat, ChartFormat } from './chartFormat'
-import { FitChoice } from './FormatFields'
+import { ExportFormatDialog, FormatPane, type FormatElement, type FormatSection } from './FormatPane'
+import { mergeFormats, type ChartFormat } from './chartFormat'
 import { ParamBar } from './ParamBar'
 import { Check, Section, Select, SizePick, Text, type Opt } from './exportFields'
 import { savedRanges, seriesLooks } from './chartPrefs'
@@ -58,18 +56,19 @@ function Field({ label, value, onChange, placeholder, wide, type = 'text' }:
 
 /** Вид графика на экране: личный вид рядов («Настройка») и ручные границы осей Y (двойной щелчок по оси). */
 /** Старые настройки формы (оформление графика и вид рядов) переносятся в оформление графика (doc): их правит панель «Формат».
- *  Заголовок и границы осей остаются в форме. Уже заданное в doc главнее перенесённого. */
+ *  Явный заголовок остаётся в форме. Уже заданное в doc главнее перенесённого. */
 function legacyToDoc(s: AnySettings): { settings: AnySettings; moved: boolean } {
   const chart = { ...((s.chart as Dict | undefined) ?? {}) }
   const title = chart.title
   delete chart.title
   const view = { ...((s.view as Dict | undefined) ?? {}) }
   const looks = view.looks as Record<string, unknown> | undefined
-  if (!Object.keys(chart).length && !looks) return { settings: s, moved: false }
-  const old = ((s as { doc?: ChartFormat }).doc ?? {}) as ChartFormat
-  const doc: ChartFormat = { ...old, chart: { ...chart, ...old.chart }, ...(looks ? { series: { ...(looks as Record<string, never>), ...old.series } } : {}) }
+  const axes = s.axes as ChartFormat['axes']
+  if (!Object.keys(chart).length && !looks && !Object.keys(axes ?? {}).length) return { settings: s, moved: false }
+  const doc = mergeFormats({ chart, axes, series: looks as ChartFormat['series'] }, s.doc as ChartFormat | undefined)
   if (!Object.keys(doc.chart ?? {}).length) delete doc.chart
   const next: Dict = { ...s, doc }
+  delete next.axes
   if (title) next.chart = { title }; else delete next.chart
   if (looks) { delete view.looks; if (Object.keys(view).length) next.view = view; else delete next.view }
   return { settings: next, moved: true }
@@ -247,7 +246,7 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
     return () => { alive = false; clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moduleId, chart?.id, formKey, paramsKey, project.id, dataRevision])
-  const doc = ((settings as { doc?: ChartFormat }).doc ?? {}) as ChartFormat
+  const doc = (settings.doc as ChartFormat | undefined) ?? {}
   const onDoc = (next: ChartFormat) => change(s => put(s, 'doc', Object.keys(JSON.parse(JSON.stringify(next))).length ? next : ''))
 
   // Предпросмотр: тот же файл, что уйдёт на выгрузку, PNG 150 DPI.
@@ -275,19 +274,6 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
     const next = put((s[group] as Dict | undefined) ?? {}, key, value)
     return put(s, group, Object.keys(next).length ? next : '')
   })
-  const axis = (name: string, key: string, value: unknown) => change(s => {
-    const all = (s.axes as Dict | undefined) ?? {}
-    const one = put((all[name] as Dict | undefined) ?? {}, key, value)
-    const next = put(all, name, Object.keys(one).length ? one : '')
-    return put(s, 'axes', Object.keys(next).length ? next : '')
-  })
-  /** Несколько полей оси одним изменением (одна запись в «отмене»). */
-  const axisPatch = (name: string, patch: Dict) => change(s => {
-    const all = (s.axes as Dict | undefined) ?? {}
-    const one = Object.entries(patch).reduce((acc, [key, value]) => put(acc, key, value), (all[name] as Dict | undefined) ?? {})
-    const next = put(all, name, Object.keys(one).length ? one : '')
-    return put(s, 'axes', Object.keys(next).length ? next : '')
-  })
   const setView = (fn: (v: Dict) => Dict) => change(s => {
     const next = fn((s.view as Dict | undefined) ?? {})
     return put(s, 'view', Object.keys(next).length ? next : '')
@@ -302,7 +288,6 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
   const takeScreen = () => setView(v => ({ ...v, ...fromScreen,
     ...(fromScreen.looks ? { looks: { ...(v.looks as Dict | undefined), ...(fromScreen.looks as Dict) } } : {}) }))
   const chartStyle = (settings.chart as Dict | undefined) ?? {}
-  const axes = (settings.axes as Dict | undefined) ?? {}
   const labels = (settings.labels as Dict | undefined) ?? {}
   const special = chart?.special ?? false
   const format = (settings.format as string | undefined) ?? 'png'
@@ -337,9 +322,103 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
     } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
 
+  const sections: FormatSection[] = []
+  if (spec) sections.push({ id: 'data', label: 'Построение', content:
+    <ParamBar key={spec.id} spec={spec} project={project.id} panel={0} values={params} onChange={setParams} />,
+  })
+  if (chart) sections.push(
+    { id: 'files', label: 'Файлы и размеры', content: <>
+          <div className="param-bar">
+            <Section title="Общие параметры файлов">
+              <Select {...F} field="format" label="Формат" def="png" options={FORMATS} />
+              <Select {...F} field="dpi" label="Разрешение, DPI" def={300} options={DPIS.map(d => [d, String(d)] as Opt)} />
+              <SizePick {...F} />
+              <Select {...F} field="font" label="Шрифт" def="times" options={FONTS} />
+              <Select {...F} field="look" label="Вид графиков" def="default" options={[['default', 'Обычный'], ['excel', 'Как диаграммы Excel']]} />
+              <Select {...F} field="font_size" label="Размер шрифта, пт" def={null}
+                options={[[null, 'Авто (12)'], ...[8, 9, 10, 11, 12, 14, 16, 18].map(n => [n, String(n)] as Opt)]} />
+              <Text {...F} field="title" label="Заголовок графика" def="" wide />
+              <Check {...F} field="hide_title" label="Без заголовка" def={false} />
+              <Select {...F} field="angle" label="Подписи оси X" def="auto"
+                options={[['auto', 'Как есть'], ['0', 'Горизонтально'], ['30', '30°'], ['45', '45°'], ['60', '60°'], ['90', 'Вертикально']]} />
+              <Field label="Имя файла (без расширения)" wide value={settings.filename} placeholder="по заголовку графика" onChange={v => set('filename', v)} />
+              {(chart.kind === 'heat' || chart.kind === 'strips') && (
+                <Field label="Текст в ячейках, пт (4–30)" type="number" value={settings.cell_size} onChange={v => set('cell_size', v === '' ? '' : Number(v))} />
+              )}
+              {EXTRA_FORMATS.filter(f => f[0] !== format).map(f => (
+                <Tick key={String(f[0])} label={'Сохранить также: ' + f[1]} value={extraFormats.includes(f[0] as string)}
+                  onChange={on => setExtraFormats(l => on ? [...l, f[0] as string] : l.filter(x => x !== f[0]))} />
+              ))}
+            </Section>
+          </div>
+    </> },
+    { id: 'labels', label: 'Названия осей', content: <div className="param-bar flat">
+      <Section title="Названия осей">
+        {['x', ...chart.axes].map(name => (
+          <Field key={name} label={AXIS_NAME[name] ?? name} wide value={labels[name]} placeholder={chart.labels?.[name] || 'как в программе'}
+            onChange={v => sub('labels', name, v)} />
+        ))}
+      </Section>
+    </div> },
+    { id: 'rows', label: 'Наборы данных', content: <>
+          {(chart.table || chart.kind === 'stack') && (
+            <div className="param-bar">
+              {chart.table && (
+                <Section title="Таблица под графиком">
+                  <Check {...F} field="table_show" label="Показывать таблицу" def={true} />
+                  <Field label="Размер шрифта, пт (5–24)" type="number" value={(settings.table as Dict | undefined)?.font_size} onChange={v => sub('table', 'font_size', v === '' ? '' : Number(v))} />
+                  <Field label="Высота строк (0,5–3)" type="number" value={(settings.table as Dict | undefined)?.row} placeholder="1" onChange={v => sub('table', 'row', v === '' ? '' : Number(v))} />
+                </Section>
+              )}
+              {chart.kind === 'stack' && (
+                <Section title="Подписи в столбцах">
+                  <Field label="Размер, пт (5–30)" type="number" value={settings.segment_size} onChange={v => set('segment_size', v === '' ? '' : Number(v))} />
+                </Section>
+              )}
+            </div>
+          )}
+          {chart.facets.length > 0 && (
+            <details className="table-block">
+              <summary className="block-head"><h3>Признаки рядов</h3></summary>
+              <p className="muted pad">Как значки в легенде на экране: снятая галочка убирает ряды с этим значением из файла.</p>
+              {chart.facets.map(f => (
+                <Box key={f.name} title={f.name}>
+                  {f.values.map(v => {
+                    const key = f.name + FACET_SEP + v
+                    const off = (((settings.view as Dict | undefined)?.facets as string[] | undefined) ?? []).includes(key)
+                    return <Tick key={v} label={v} value={!off} onChange={on => setView(view => {
+                      const list = ((view.facets as string[] | undefined) ?? []).filter(x => x !== key)
+                      return put(view, 'facets', on ? (list.length ? list : '') : [...list, key])
+                    })} />
+                  })}
+                </Box>
+              ))}
+            </details>
+          )}
+          {visibilityItems.length > 1 && (
+            <details className="table-block">
+              <summary className="block-head"><h3>Какие ряды выгружать ({visibilityItems.length})</h3></summary>
+              <p className="muted pad">Снятая галочка убирает ряд из файла. Цвет, линия и маркеры рядов — в панели «Формат» живого графика.</p>
+              <div className="pad">
+                {visibilityItems.slice(0, 200).map(it => {
+                  const hidden = (((settings.view as Dict | undefined)?.hidden as string[] | undefined) ?? []).includes(it.group)
+                  return <Tick key={`${it.group}|${it.kind}`} label={it.name || it.group} value={!hidden} onChange={v => setHidden(it.group, !v)} />
+                })}
+              </div>
+            </details>
+          )}
+
+    </> },
+    { id: 'saved', label: 'Настройки графика', content: <div className="toolbar">
+            <button type="button" className="quiet" disabled={!Object.keys(settings).length} onClick={() => change(() => ({}))}>Сбросить настройки</button>
+            <button type="button" className="quiet" title="Вид рядов из окна «Настройка» и границы осей Y, заданные на экране, — поверх настроек этого графика"
+              disabled={!Object.keys(fromScreen).length} onClick={takeScreen}>Взять вид с экрана</button>
+
+    </div> },
+  )
+
   return (
     <>
-      <p className="lede">Любой график любого раздела: выберите раздел, сезон и график из общего списка — и настройте выгрузку именно этого графика. Пустое поле — как задал раздел.</p>
       <div className="param-bar flat">
         <Box title="Раздел">
           <label className="field wide">
@@ -356,7 +435,9 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
           </label>
         </Box>
       </div>
-      {spec && <ParamBar key={spec.id} spec={spec} project={project.id} panel={0} values={params} onChange={setParams} />}
+      {moduleId && (spec || chart) && <div className="toolbar"><button type="button" onClick={() => {
+        setFmtElement(chart ? 'chart' : 'options:data'); setFmtOpen(true)
+      }}>Формат…</button></div>}
       {charts.length > 0 && (
         <div className="param-bar flat">
           <Box title="График">
@@ -383,141 +464,20 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
       {chart && (
         <>
           {special && <div className="note info">{KIND_NOTE[chart.kind] ?? 'Размер, шрифт и оформление этого графика пока задаются самим графиком.'}</div>}
-          <div className="param-bar">
-            <Section title="Общие параметры файлов">
-              <Select {...F} field="format" label="Формат" def="png" options={FORMATS} />
-              <Select {...F} field="dpi" label="Разрешение, DPI" def={300} options={DPIS.map(d => [d, String(d)] as Opt)} />
-              <SizePick {...F} />
-              <Select {...F} field="font" label="Шрифт" def="times" options={FONTS} />
-              <Select {...F} field="look" label="Вид графиков" def="default" options={[['default', 'Обычный'], ['excel', 'Как диаграммы Excel']]} />
-              <Select {...F} field="font_size" label="Размер шрифта, пт" def={null}
-                options={[[null, 'Авто (12)'], ...[8, 9, 10, 11, 12, 14, 16, 18].map(n => [n, String(n)] as Opt)]} />
-              <Text {...F} field="title" label="Заголовок графика" def="" wide />
-              <Check {...F} field="hide_title" label="Без заголовка" def={false} />
-              <Select {...F} field="angle" label="Подписи оси X" def="auto"
-                options={[['auto', 'Как есть'], ['0', 'Горизонтально'], ['30', '30°'], ['45', '45°'], ['60', '60°'], ['90', 'Вертикально']]} />
-              <Field label="Имя файла (без расширения)" wide value={settings.filename} placeholder="по заголовку графика" onChange={v => set('filename', v)} />
-              {(chart.kind === 'heat' || chart.kind === 'strips') && (
-                <Field label="Текст в ячейках, пт (4–30)" type="number" value={settings.cell_size} onChange={v => set('cell_size', v === '' ? '' : Number(v))} />
-              )}
-              {EXTRA_FORMATS.filter(f => f[0] !== format).map(f => (
-                <Tick key={String(f[0])} label={'Сохранить также: ' + f[1]} value={extraFormats.includes(f[0] as string)}
-                  onChange={on => setExtraFormats(l => on ? [...l, f[0] as string] : l.filter(x => x !== f[0]))} />
-              ))}
-            </Section>
-            <Section title="Названия осей">
-              {['x', ...chart.axes].map(name => (
-                <Field key={name} label={AXIS_NAME[name] ?? name} wide value={labels[name]} placeholder={chart.labels?.[name] || 'как в программе'}
-                  onChange={v => sub('labels', name, v)} />
-              ))}
-              {['x', 'y'].map(name => {
-                const a = (axes[name] as Dict | undefined) ?? {}
-                return (
-                  <div key={name} className="field wide">
-                    <Field label={`${AXIS_NAME[name]}: размер названия, пт`} type="number" value={a.title_size} onChange={v => axis(name, 'title_size', v === '' ? '' : Number(v))} />
-                    <Tick label={`${AXIS_NAME[name]}: название жирным`} value={!!a.title_bold} onChange={v => axis(name, 'title_bold', v ? true : '')} />
-                    <Tick label={`${AXIS_NAME[name]}: название курсивом`} value={!!a.title_italic} onChange={v => axis(name, 'title_italic', v ? true : '')} />
-                    <Field label={`${AXIS_NAME[name]}: размер делений, пт`} type="number" value={a.tick_size} onChange={v => axis(name, 'tick_size', v === '' ? '' : Number(v))} />
-                    <Tick label={`${AXIS_NAME[name]}: деления жирным`} value={!!a.tick_bold} onChange={v => axis(name, 'tick_bold', v ? true : '')} />
-                    <Tick label={`${AXIS_NAME[name]}: деления курсивом`} value={!!a.tick_italic} onChange={v => axis(name, 'tick_italic', v ? true : '')} />
-                  </div>
-                )
-              })}
-            </Section>
-          </div>
-          {(chart.table || chart.kind === 'stack') && (
-            <div className="param-bar">
-              {chart.table && (
-                <Section title="Таблица под графиком">
-                  <Check {...F} field="table_show" label="Показывать таблицу" def={true} />
-                  <Field label="Размер шрифта, пт (5–24)" type="number" value={(settings.table as Dict | undefined)?.font_size} onChange={v => sub('table', 'font_size', v === '' ? '' : Number(v))} />
-                  <Field label="Высота строк (0,5–3)" type="number" value={(settings.table as Dict | undefined)?.row} placeholder="1" onChange={v => sub('table', 'row', v === '' ? '' : Number(v))} />
-                </Section>
-              )}
-              {chart.kind === 'stack' && (
-                <Section title="Подписи в столбцах">
-                  <Field label="Размер, пт (5–30)" type="number" value={settings.segment_size} onChange={v => set('segment_size', v === '' ? '' : Number(v))} />
-                </Section>
-              )}
-            </div>
-          )}
-          {!special && (
-            <details className="table-block">
-              <summary className="block-head"><h3>Границы и деления осей</h3></summary>
-              <div className="param-bar flat">
-                {['x', ...chart.axes].map(name => {
-                  const a = (axes[name] as Dict | undefined) ?? {}
-                  return (
-                    <Box key={name} title={AXIS_NAME[name] ?? name}>
-                      <Field label="Минимум" value={a.min} onChange={v => axis(name, 'min', v)} />
-                      <Field label="Максимум" value={a.max} onChange={v => axis(name, 'max', v)} />
-                      <Field label="Шаг делений" value={a.step} onChange={v => axis(name, 'step', v)} />
-                      <Field label="Знаков после запятой" type="number" value={a.decimals} onChange={v => axis(name, 'decimals', v === '' ? '' : Number(v))} />
-                      <Tick label="Обратное направление" value={!!a.inverse} onChange={v => axis(name, 'inverse', v ? true : '')} />
-                      <Tick label="Логарифмическая шкала" value={!!a.log} onChange={v => axis(name, 'log', v ? true : '')} />
-                      {name !== 'x' && <FitChoice value={a.fit as AxisFormat['fit']} fromZero={!!a.from_zero} onChange={v => axisPatch(name, { fit: v ?? '', from_zero: '' })} />}
-                    </Box>
-                  )
-                })}
-              </div>
-              <p className="muted pad">Границы чисел — через запятую или точку; для оси времени — дата дд.мм.гггг.</p>
-            </details>
-          )}
-          {chart.facets.length > 0 && (
-            <details className="table-block">
-              <summary className="block-head"><h3>Признаки рядов</h3></summary>
-              <p className="muted pad">Как значки в легенде на экране: снятая галочка убирает ряды с этим значением из файла.</p>
-              {chart.facets.map(f => (
-                <Box key={f.name} title={f.name}>
-                  {f.values.map(v => {
-                    const key = f.name + FACET_SEP + v
-                    const off = (((settings.view as Dict | undefined)?.facets as string[] | undefined) ?? []).includes(key)
-                    return <Tick key={v} label={v} value={!off} onChange={on => setView(view => {
-                      const list = ((view.facets as string[] | undefined) ?? []).filter(x => x !== key)
-                      return put(view, 'facets', on ? (list.length ? list : '') : [...list, key])
-                    })} />
-                  })}
-                </Box>
-              ))}
-            </details>
-          )}
-          {special && (
-            <section className="table-block">
-              <div className="pad">
-                <p className="muted small-text">Этот вид графика рисуется только в файле (предпросмотр ниже). Заголовок, легенда, фон, шрифты и цвета рядов настраиваются в той же панели «Формат», что и у остальных графиков.</p>
-                <button type="button" disabled={!live} onClick={() => setFmtOpen(true)}>Формат…</button>
-              </div>
-            </section>
-          )}
           {!special && (
             <section className="table-block">
               <div className="pad">
-                <p className="muted small-text">Живой график: двойной щелчок по заголовку, оси или ряду, правая кнопка или кнопка «Формат» открывают панель оформления этого графика
-                  (заголовок, легенда, сетка, оси, ряды). То, что вы здесь настроили, попадает в файл.</p>
                 {live
                   ? <ChartView key={live.id + moduleId} chart={live} excludeMode={false} onExclude={() => {}}
-                      format={{ doc, onDoc, label: 'этот график' }}
+                      format={{ doc, onDoc, label: 'этот график', open: element => {
+                        setFmtElement(element); setFmtOpen(true)
+                      } }}
                       onDownload={async () => { throw new Error('Файл создаётся кнопкой «Скачать» ниже.') }} />
                   : <p className="pulse">Построение графика…</p>}
               </div>
             </section>
           )}
-          {visibilityItems.length > 1 && (
-            <details className="table-block">
-              <summary className="block-head"><h3>Какие ряды выгружать ({visibilityItems.length})</h3></summary>
-              <p className="muted pad">Снятая галочка убирает ряд из файла. Цвет, линия и маркеры рядов — в панели «Формат» живого графика.</p>
-              <div className="pad">
-                {visibilityItems.slice(0, 200).map(it => {
-                  const hidden = (((settings.view as Dict | undefined)?.hidden as string[] | undefined) ?? []).includes(it.group)
-                  return <Tick key={`${it.group}|${it.kind}`} label={it.name || it.group} value={!hidden} onChange={v => setHidden(it.group, !v)} />
-                })}
-              </div>
-            </details>
-          )}
           <div className="toolbar">
-            <button type="button" className="quiet" disabled={!Object.keys(settings).length} onClick={() => change(() => ({}))}>Сбросить настройки</button>
-            <button type="button" className="quiet" title="Вид рядов из окна «Настройка» и границы осей Y, заданные на экране, — поверх настроек этого графика"
-              disabled={!Object.keys(fromScreen).length} onClick={takeScreen}>Взять вид с экрана</button>
             <span className="spacer" />
             {busy === 'preview' && <span className="pulse">Обновление предпросмотра…</span>}
             {busy === 'download' && <span className="pulse">Подготовка файла…</span>}
@@ -533,14 +493,17 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
               </div>
             </section>
           )}
-          {fmtOpen && live && createPortal(
-            <FormatPane chart={live} element={fmtElement} onElement={setFmtElement} scope="project" onScope={() => {}} scopeLabel="этот график"
-              plain={special} withAxes={!special || chart.kind === 'stack'}
-              doc={doc} onDoc={onDoc} colorOf={colorOf(live)} looks={doc.series ?? {}}
-              onLooks={series => onDoc({ ...doc, series: Object.keys(series).length ? series : undefined })}
-              onReplace={d => onDoc({ ...d, elements: doc.elements, checks: doc.checks })} onClose={() => setFmtOpen(false)} />, document.body)}
+
         </>
       )}
+      {fmtOpen && (chart && live
+        ? <FormatPane chart={live} element={fmtElement} onElement={setFmtElement} scope="project" onScope={() => {}} scopeLabel="этот график"
+            plain={special} withAxes={!special || chart.kind === 'stack'} sections={sections}
+            doc={doc} onDoc={onDoc} colorOf={colorOf(live)} looks={doc.series ?? {}}
+            onLooks={series => onDoc({ ...doc, series: Object.keys(series).length ? series : undefined })}
+            onReplace={d => onDoc({ ...d, elements: doc.elements, checks: doc.checks })} onClose={() => setFmtOpen(false)} />
+        : <ExportFormatDialog subtitle="Любой график" sections={sections} onClose={() => setFmtOpen(false)} />)}
+
     </>
   )
 }

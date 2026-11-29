@@ -77,6 +77,34 @@ function TemplateBar({ current, onReplace }: { current: ChartFormat; onReplace: 
 /** Элемент панели: 'chart', 'axis:y2' или 'series:3'. */
 export type FormatElement = string
 
+export interface FormatSection {
+  id: string
+  label: string
+  content: ReactNode
+}
+
+export function FormatSections({ sections, selected, onSelect }: {
+  sections: FormatSection[]; selected: string; onSelect: (id: string) => void
+}) {
+  return <>{sections.map(section => (
+    <li key={section.id}><button type="button" aria-pressed={selected === section.id} onClick={() => onSelect(section.id)}>
+      <span>{section.label}</span>
+    </button></li>
+  ))}</>
+}
+
+export function ExportFormatDialog({ subtitle, sections, onClose }: {
+  subtitle: string; sections: FormatSection[]; onClose: () => void
+}) {
+  const [selected, setSelected] = useState(sections[0]?.id ?? '')
+  return <Dialog title="Формат" subtitle={subtitle} onClose={onClose} dockRight>
+    <div className="cs-body export-format">
+      <ul className="cs-list"><FormatSections sections={sections} selected={selected} onSelect={setSelected} /></ul>
+      <div className="cs-editor export-format-fields">{sections.find(section => section.id === selected)?.content ?? sections[0]?.content}</div>
+    </div>
+  </Dialog>
+}
+
 interface Props {
   chart: Chart
   element: FormatElement
@@ -98,6 +126,7 @@ interface Props {
   additionalSeries?: readonly Series[]
   seriesScopeHint?: string
   labels?: ReactNode
+  sections?: FormatSection[]
   /** Тепловая карта, матрица, столбцы с подписями (рисуются в файле): оси не настраиваются, остальное — те же поля. */
   plain?: boolean
   withAxes?: boolean      // «простой» вид, но оси настраиваются (столбцы с подписями в сегментах)
@@ -115,7 +144,7 @@ function Brush({ kind, value, paste }: { kind: 'chart' | 'axis' | 'series'; valu
   </>
 }
 
-export function FormatPane({ chart, element, onElement, scope, onScope, doc, onDoc, colorOf, looks, onLooks, onClose, onReplace, scopeLabel, seriesScopeHint, labels, plain, withAxes, allYFit, additionalSeries }: Props) {
+export function FormatPane({ chart, element, onElement, scope, onScope, doc, onDoc, colorOf, looks, onLooks, onClose, onReplace, scopeLabel, seriesScopeHint, labels, plain, withAxes, allYFit, additionalSeries, sections }: Props) {
   const axes = plain && !withAxes ? [] : AXES.filter(n => n === 'x' || n === 'y' || chart[n])
   const [kind, id] = plain && !withAxes && element.startsWith('axis') ? ['chart', ''] : element.split(':')
   const axisName = (kind === 'axis' && axes.includes(id as AxisName) ? id : 'x') as AxisName
@@ -129,6 +158,7 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
   const axis: Axis | null | undefined = chart[axisName]
   const look: Look = (s && lookForSeries(s, looks)) || {}
   const formatKeys = new Set<string>()
+  const section = kind === 'options' ? sections?.find(item => item.id === id) : undefined
 
   return (
     <Dialog title="Формат" subtitle={chart.title} onClose={onClose} dockRight>
@@ -142,8 +172,9 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
           </select>)}
       </div>
       <TemplateBar current={{ ...doc, series: Object.keys(looks).length ? looks : undefined }} onReplace={onReplace} />
-      <div className="cs-body">
+      <div className={sections?.length ? 'cs-body export-format' : 'cs-body'}>
         <ul className="cs-list">
+          {sections && <FormatSections sections={sections} selected={section?.id ?? ''} onSelect={id => onElement('options:' + id)} />}
           <li><button type="button" aria-pressed={kind === 'chart'} onClick={() => onElement('chart')}><i style={{ background: 'var(--line)' }} /><span>График</span></button></li>
           {axes.map(n => (
             <li key={n}><button type="button" aria-pressed={kind === 'axis' && axisName === n} onClick={() => onElement('axis:' + n)}>
@@ -156,7 +187,8 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
               <i style={{ background: colorOf(item) }} /><span>{item.format_label || item.name}</span></button></li>
           })}
         </ul>
-        <div className="cs-editor">
+        <div className={section ? 'cs-editor export-format-fields' : 'cs-editor'}>
+          {section?.content}
           {kind === 'chart' && <>
             <h3>График</h3>
             {labels}

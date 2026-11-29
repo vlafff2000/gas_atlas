@@ -2,9 +2,8 @@
 import { UndoButtons, useUndo, useUndoValue, type Undo } from './useUndo'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { MultiSelect } from './MultiSelect'
-import { createPortal } from 'react-dom'
 import { ChartView, colorOf } from './ChartView'
-import { FormatPane, type FormatElement } from './FormatPane'
+import { ExportFormatDialog, FormatPane, type FormatElement, type FormatSection } from './FormatPane'
 import { applyFormat, type ChartFormat as FormatDoc } from './chartFormat'
 import { api, type Chart, type Series } from './api'
 import { WordViewerPane } from './WordViewer'
@@ -86,6 +85,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const [chart, setChart] = useState('')
   const [image, setImage] = useState<string | null>(null)
   const [live, setLive] = useState(false)                    // предпросмотр: картинка файла или интерактивный график
+  const [formatOpen, setFormatOpen] = useState(false)
   const [formatPreview, setFormatPreview] = useState<{ module: string; chart: Chart } | null>(null)
   const [formatElement, setFormatElement] = useState<FormatElement>('chart')
   const [liveChart, setLiveChart] = useState<{ name: string; chart: Chart } | null>(null)
@@ -213,8 +213,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     const branch = name ?? (await prepare()).charts.find(c => c.module === module)?.name
     if (!branch) throw new Error('В этой ветке нет графиков для выбранных данных.')
     const example = await exportApi.chart(project.id, form, branch, module)
-    setChart(branch)
-    setShowPreview(true)
+    setFormatOpen(true)
     setFormatElement('chart')
     setFormatPreview({ module, chart: example })
   })
@@ -229,10 +228,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     label: `все графики ветки «${choices ? styleLabel(module, choices) : module}»`,
     allYFit: module === 'response',
     seriesScopeHint: 'Изменения ряда применяются к одноимённым наборам данных этой ветки.',
-    labels: choices && <details className="cs-templates">
-      <summary>Названия графика, осей и легенды</summary>
-      <BranchLabels form={form} set={set} choices={choices} module={module} />
-    </details>,
+
   })
   // Пакет по фонду и ГГХ строятся теми же кнопками «Сформировать архив» и «Создать отчет Word»; повторно с теми же параметрами не создаются.
   const makeExtras = async () => {
@@ -405,7 +401,6 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const extraTabs: [string, string][] = [...(packAvailable ? [['pack', 'Пакет по фонду'] as [string, string]] : []), ...(gghAvailable ? [['ggh', 'ГГХ (Word)'] as [string, string]] : []), ...(gisAvailable ? [['gis', 'ГИС и ГВК (Word)'] as [string, string]] : []), ['any', 'Любой график']]
   const gisPanel = !gisAvailable ? null : (
     <>
-      <p className="lede">Word: страница на скважину — рисунок (ГВК, hг эф и Кг ср.взв по пачкам), таблица изменения ГВК и подпись. А4 альбомная. Скважины без замеров ГВК пропускаются.</p>
       <div className="param-bar flat">
         <Section title="Выгрузка">
           <Check {...F} field="gis_enabled" label="Включить ГИС и ГВК (Word и Excel) в «Скачать всё»" def={false} />
@@ -415,13 +410,14 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
             <Multi {...F} field="gis_seasons" label="Сезоны (Σ hi × Кг)" options={choices.gis!.seasons ?? []} empty="все" />
           </Section>
         )}
-        <Section title="Подписи и качество">
-          <Num {...F} field="gis_start" label="Первый номер рисунка" def={1} min={1} max={100000} />
-          <Select {...F} field="gis_dpi" label="Качество графиков" def={200}
-            options={[[150, '150 DPI, самый легкий'], [200, '200 DPI, рекомендуется'], [250, '250 DPI'], [300, '300 DPI']]} />
-          <label className="toggle"><input type="checkbox" checked={!!form.gis_data} onChange={e => set('gis_data', e.target.checked)} /><span>Данные графиков отдельной книгой (XLSX)</span></label>
-        </Section>
       </div>
+      <details className="table-block">
+        <summary className="block-head"><h3>Word — ГИС и ГВК</h3></summary>
+        <div className="param-bar flat"><Section title="Подпись и данные">
+          <Num {...F} field="gis_start" label="Первый номер рисунка" def={1} min={1} max={100000} />
+          <label className="toggle"><input type="checkbox" checked={!!form.gis_data} onChange={e => set('gis_data', e.target.checked)} /><span>Данные графиков отдельной книгой (XLSX)</span></label>
+        </Section></div>
+      </details>
       <div className="toolbar">
         <button type="button" disabled={gisBusy} onClick={async () => {
           setGisBusy(true)
@@ -442,18 +438,66 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   )
   const packPanel = (
     <>
-      <p className="lede">Приложения к отчету: график «Производительность» каждой скважины фонда, по 2, 4 или 6 на лист A4. Шрифт, вид графиков, подписи и оформление берутся из общих настроек ниже.</p>
         <section className="table-block">
-<p className="muted pad">График «Производительность» каждой скважины фонда по выбранным сезонам, по 2, 4 или 6 на лист A4,
-            отдельный файл на отбор и на закачку. Графики легкие: палитровый PNG 200 DPI, легенда в одну строку под осями. Поля подписи: {'{раздел}, {номер}, {скважина}, {режим}, {годы}'}.</p>
           <div className="param-bar flat">
             <Section title="Выгрузка">
               <label className="toggle"><input type="checkbox" checked={modules.includes('pack')} onChange={e => setEnabled('pack', e.target.checked)} /><span>Включить пакет по фонду в выгрузку</span></label>
             </Section>
           </div>
-          {!modules.includes('pack') ? <p className="muted pad">Включите, чтобы выбрать параметры. Файлы создаются кнопками «Сформировать архив» и «Создать отчет Word» внизу страницы вместе с остальными модулями.</p> : <>
+          {modules.includes('pack') && <details className="table-block">
+            <summary className="block-head"><h3>Word — пакет по фонду</h3></summary>
           <div className="param-bar flat">
-            <Section title="Состав">
+            <Section title="Макет">
+              <Select {...F} field="pack_per_page" label="Графиков на листе" def={6} options={[[2, '2'], [4, '4'], [6, '6']]} />
+            </Section>
+            <Section title="Подписи">
+              <Text {...F} field="pack_section_withdrawal" label="Раздел: отбор" def="П4" />
+              <Text {...F} field="pack_section_injection" label="Раздел: закачка" def="П5" />
+              <Text {...F} field="pack_template" label="Шаблон подписи" wide
+                def="Рисунок {раздел}.{номер} - Производительность скважины №{скважина} при {режим} газа за {годы} гг." />
+            </Section>
+          </div>
+          </details>}
+          {packNoSeasons && <div className="note warning pad-x">Выберите сезон пакета по фонду в разделе «Формат» → «Построение».</div>}
+        </section>
+    </>
+  )
+  const gghPanel = !gghAvailable ? null : (
+    <>
+        <section className="table-block">
+          <div className="param-bar flat">
+            <Section title="Выгрузка">
+              <label className="toggle"><input type="checkbox" checked={modules.includes('ggh')} onChange={e => setEnabled('ggh', e.target.checked)} /><span>Включить ГГХ (Word) в выгрузку</span></label>
+            </Section>
+          </div>
+          {modules.includes('ggh') && <details className="table-block">
+            <summary className="block-head"><h3>Word — ГГХ</h3></summary>
+          <div className="param-bar flat">
+            <Section title="Подписи">
+              <Text {...F} field="ggh_section" label="Раздел (буква приложения)" def="В" />
+              <Num {...F} field="ggh_start" label="Первый номер рисунка" def={1} min={1} max={100000} />
+              <label className="toggle"><input type="checkbox" checked={!!form.ggh_data} onChange={e => set('ggh_data', e.target.checked)} /><span>Данные графиков отдельной книгой (XLSX)</span></label>
+            </Section>
+          </div>
+          </details>}
+        </section>
+    </>
+  )
+  if (!choices.modules.length && !gghAvailable && !gisAvailable && !packAvailable) {
+    return <><Title undo={undo} /><div className="note info">В проекте нет данных для выгрузки. Загрузите данные в разделе «Импорт данных».</div></>
+  }
+
+  const first = view === 'pack' && packAvailable ? 'pack' : view === 'ggh' && gghAvailable ? 'ggh' : (choices.modules[0]?.id ?? extraTabs[0][0])
+  const current = tab && (choices.modules.some(m => m.id === tab) || extraTabs.some(([id]) => id === tab)) ? tab : first
+  const formats = (form.formats as string[] | undefined) ?? ['svg', 'pdf']
+  const style = choices.style
+  function formatSections(module: string): FormatSection[] {
+    if (!choices) return []
+    const branch = styleRows([module], choices)
+    const sections: FormatSection[] = []
+    if (module !== 'object_pressure') {
+      sections.push({ id: 'data', label: 'Построение', content: <div className="param-bar flat">
+        {module === 'pack' ? <Section title="Режимы и сезоны">
               {KINDS.map(([k, l]) => {
                 const chosen = (form.pack_kinds as string[] | undefined) ?? ['withdrawal', 'injection']
                 return (
@@ -464,119 +508,28 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                   </label>
                 )
               })}
-              {([['docx', 'Word'], ['pdf', 'PDF'], ['xlsx', 'Данные графиков (XLSX)']] as const).map(([k, l]) => {
-                const chosen = (form.pack_formats as string[] | undefined) ?? ['docx', 'pdf']
-                return (
-                  <label key={k} className="toggle">
-                    <input type="checkbox" checked={chosen.includes(k)}
-                      onChange={e => set('pack_formats', e.target.checked ? [...chosen, k] : chosen.filter(x => x !== k))} />
-                    <span>{l}</span>
-                  </label>
-                )
-              })}
-            </Section>
-            <Section title="Сезоны и лист">
               {KINDS.filter(([k]) => ((form.pack_kinds as string[] | undefined) ?? ['withdrawal', 'injection']).includes(k)).map(([k, l]) => (
                 <Multi key={k} {...F} field={`pack_periods_${k}`} label={`${l}: сезоны (обязательно)`} options={choices.periods?.[k] ?? []} />
               ))}
-              <Select {...F} field="pack_per_page" label="Графиков на листе" def={6} options={[[2, '2'], [4, '4'], [6, '6']]} />
-              <Select {...F} field="pack_dpi" label="Качество графиков" def={200}
-                options={[[150, '150 DPI, самый легкий'], [200, '200 DPI, рекомендуется'], [250, '250 DPI'], [300, '300 DPI']]} />
-            </Section>
-            <Section title="Подписи">
-              <Text {...F} field="pack_section_withdrawal" label="Раздел: отбор" def="П4" />
-              <Text {...F} field="pack_section_injection" label="Раздел: закачка" def="П5" />
-              <Text {...F} field="pack_template" label="Шаблон подписи" wide
-                def="Рисунок {раздел}.{номер} - Производительность скважины №{скважина} при {режим} газа за {годы} гг." />
-            </Section>
-          </div>
-          {packNoSeasons && <div className="note warning pad-x">Для пакета по фонду выберите хотя бы один сезон.</div>}
-          </>}
-        </section>
-    </>
-  )
-  const gghPanel = !gghAvailable ? null : (
-    <>
-      <p className="lede">Word: страница на скважину по образцу отчета (график, таблица значений, подпись). Шрифт, вид «как в Excel», наклон подписей, шапка и правила для наборов данных («ГГХ») берутся из общих настроек ниже.</p>
-        <section className="table-block">
-<p className="muted pad">Страница на скважину: график (слева содержание, %, справа газонасыщенность, см³/л), под ним таблица значений по датам отбора
-            и подпись «Рисунок В.N – Результаты ГГХИ по скважине № … горизонта». А4 альбомная; шрифт по умолчанию Times New Roman, как в образце отчета (меняется в общих настройках).
-            Горизонт берется из данных скважины; скважины с одним замером пропускаются.</p>
-          <div className="param-bar flat">
-            <Section title="Выгрузка">
-              <label className="toggle"><input type="checkbox" checked={modules.includes('ggh')} onChange={e => setEnabled('ggh', e.target.checked)} /><span>Включить ГГХ (Word) в выгрузку</span></label>
-            </Section>
-          </div>
-          {!modules.includes('ggh') ? <p className="muted pad">Включите, чтобы выбрать параметры. Файлы создаются кнопками «Сформировать архив» и «Создать отчет Word» внизу страницы вместе с остальными модулями.</p> : <>
-          <div className="param-bar flat">
+        </Section> : module === 'ggh' ? <>
             <Section title="Скважины">
               <Multi {...F} field="ggh_horizons" label="Горизонты" options={[...new Set(Object.values(choices.ggh!.horizon_of).filter(Boolean))].sort()} empty="все" />
             </Section>
-            <Section title="Подписи и качество">
-              <Text {...F} field="ggh_section" label="Раздел (буква приложения)" def="В" />
-              <Num {...F} field="ggh_start" label="Первый номер рисунка" def={1} min={1} max={100000} />
-              <Select {...F} field="ggh_dpi" label="Качество графиков" def={200}
-                options={[[150, '150 DPI, самый легкий'], [200, '200 DPI, рекомендуется'], [250, '250 DPI'], [300, '300 DPI']]} />
-              <label className="toggle"><input type="checkbox" checked={!!form.ggh_data} onChange={e => set('ggh_data', e.target.checked)} /><span>Данные графиков отдельной книгой (XLSX)</span></label>
-            </Section>
-          </div>
-          </>}
-        </section>
-    </>
-  )
-  if (!choices.modules.length && !gghAvailable) {
-    return <><Title undo={undo} /><div className="note info">В проекте нет данных для выгрузки. Загрузите данные в разделе «Импорт данных».</div></>
-  }
-
-  const first = view === 'pack' && packAvailable ? 'pack' : view === 'ggh' && gghAvailable ? 'ggh' : (choices.modules[0]?.id ?? extraTabs[0][0])
-  const current = tab && (choices.modules.some(m => m.id === tab) || extraTabs.some(([id]) => id === tab) || (tab === 'custom' && readyPlan)) ? tab : first
-  const formats = (form.formats as string[] | undefined) ?? ['svg', 'pdf']
-  const style = choices.style
-  const tabsRow = (
-      <div className="tabs" role="tablist">
-        {choices.modules.map(m => (
-          <button key={m.id} type="button" role="tab" aria-selected={m.id === current} onClick={() => setTab(m.id)}
-            className={modules.includes(m.id) ? 'on' : undefined}>{m.label}</button>
-        ))}
-        {extraTabs.map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={id === current} onClick={() => setTab(id)}
-            className={modules.includes(id) ? 'on' : undefined}>{label}</button>
-        ))}
-        {readyPlan && <button type="button" role="tab" aria-selected={current === 'custom'} onClick={() => setTab('custom')}>Отдельные графики</button>}
-      </div>
-  )
-  if (current === 'any') return <><Title undo={undo} />{tabsRow}<TabWellFilter tab={current} choices={choices} form={form} projectId={project.id} onChange={() => undefined} /><ExportAnyChart project={project} onProject={onProject} /></>
-
-  return (
-    <>
-      <Title undo={undo} />
-      <ReadyFiles files={ready_files} pid={project.id} busy={busy !== null} onBundle={bundle} />
-
-      <details className="table-block">
-        <summary className="block-head"><h3>Шаблоны параметров экспорта</h3></summary>
-        <div className="form-row pad">
-          <label className="field">
-            <span className="field-label">Сохраненный шаблон</span>
-            <select value={presetChoice} onChange={e => setPresetChoice(e.target.value)}>
-              <option value="" />
-              {Object.keys(choices.presets).map(n => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
-          <button type="button" className="quiet" disabled={!presetChoice} onClick={loadPreset}>Загрузить шаблон</button>
-          <label className="field wide">
-            <span className="field-label">Название шаблона</span>
-            <input value={presetName} maxLength={120} onChange={e => setPresetName(e.target.value)} />
-          </label>
-          <button type="button" className="quiet" disabled={!presetName.trim() || busy !== null} onClick={savePreset}>Сохранить шаблон экспорта</button>
-          <button type="button" className="quiet" onClick={resetMemory} title="Последние настройки вкладок запоминаются сами; кнопка возвращает умолчания (фильтры скважин остаются)">Сбросить настройки к умолчаниям</button>
-        </div>
-      </details>
-
-      <div className="toolbar">
-        <button type="button" className="quiet" disabled={busy !== null} onClick={sync}
-          title="Параметры, сохраненные кнопкой «Сохранить» в разделах просмотра (общие с 5.8)">Взять параметры из вкладок просмотра</button>
-      </div>
-
+        </> : module === 'gis' ? <Section title="Рисунок ГИС и ГВК">
+          <Select {...F} field="fmt_title" label="Шапка графика" def="show" options={[['show', 'Показывать'], ['hide', 'Скрыть']]} />
+        </Section> : <ModuleTab key={module} projectId={project.id} module={module} label={styleLabel(module, choices)}
+          adoptPanels={adoptPanels} {...F} />}
+      </div> })
+    }
+    if (branch.length) sections.push({ id: 'branch', label: 'Оформление ветки', content: <>
+      {!formatPreview && <button type="button" disabled={!modules.includes(module) || busy !== null || (module === 'pack' && packNoSeasons)}
+        onClick={() => editBranchFormat(module, previewModule === module ? chart : undefined)}>Открыть график для настройки</button>}
+      {formatOpen && error && <p className="note warning" role="alert">{error}</p>}
+      <ChartLabels {...F} modules={branch} projectId={project.id} ready={readyPlan} />
+      <AxisSettings {...F} modules={branch} />
+      <ChartFormat {...F} modules={branch} projectId={project.id} ready={readyPlan} />
+    </> })
+    sections.push({ id: 'common', label: 'Все графики пакета', content: <>
       <div className="param-bar">
         <Section title="Общие параметры файлов">
           <div className="field inline-checks" role="group" aria-label="Форматы графиков">
@@ -607,48 +560,108 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
           ))}
         </Section>
       </div>
+      <AllStylePanel form={form} set={set} />
+    </> })
+    if (['pack', 'ggh', 'gis'].includes(module)) sections.push({ id: 'quality', label: 'Файлы этой ветки', content: <div className="param-bar flat">
+      <Section title={styleLabel(module, choices)}>
+        <Select {...F} field={module + '_dpi'} label="Разрешение рисунков, DPI" def={200}
+          options={[[150, '150'], [200, '200'], [250, '250'], [300, '300']]} />
+      </Section>
+      {module === 'pack' && (
+            <Section title="Файлы пакета">
+              {([['docx', 'Word'], ['pdf', 'PDF'], ['xlsx', 'Данные графиков (XLSX)']] as const).map(([k, l]) => {
+                const chosen = (form.pack_formats as string[] | undefined) ?? ['docx', 'pdf']
+                return (
+                  <label key={k} className="toggle">
+                    <input type="checkbox" checked={chosen.includes(k)}
+                      onChange={e => set('pack_formats', e.target.checked ? [...chosen, k] : chosen.filter(x => x !== k))} />
+                    <span>{l}</span>
+                  </label>
+                )
+              })}
+            </Section>
+      )}
+    </div> })
+    if (readyPlan) sections.push({ id: 'individual', label: 'Отдельный график', content:
+      <CustomCharts {...F} projectId={project.id} loadPlan={prepare} planned={planned} />,
+    })
+    return sections
+  }
+
+  const selectTab = (id: string) => {
+    setFormatOpen(false)
+    setFormatPreview(null)
+    setTab(id)
+  }
+  const tabsRow = (
+      <div className="tabs" role="tablist">
+        {choices.modules.map(m => (
+          <button key={m.id} type="button" role="tab" aria-selected={m.id === current} onClick={() => selectTab(m.id)}
+            className={modules.includes(m.id) ? 'on' : undefined}>{m.label}</button>
+        ))}
+        {extraTabs.map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={id === current} onClick={() => selectTab(id)}
+            className={modules.includes(id) ? 'on' : undefined}>{label}</button>
+        ))}
+      </div>
+  )
+  if (current === 'any') return <><Title undo={undo} />{tabsRow}<TabWellFilter tab={current} choices={choices} form={form} projectId={project.id} onChange={() => undefined} /><ExportAnyChart project={project} onProject={onProject} /></>
+
+  return (
+    <>
+      <Title undo={undo} />
+      <ReadyFiles files={ready_files} pid={project.id} busy={busy !== null} onBundle={bundle} />
+
+      <details className="table-block">
+        <summary className="block-head"><h3>Шаблоны параметров экспорта</h3></summary>
+        <div className="form-row pad">
+          <label className="field">
+            <span className="field-label">Сохраненный шаблон</span>
+            <select value={presetChoice} onChange={e => setPresetChoice(e.target.value)}>
+              <option value="" />
+              {Object.keys(choices.presets).map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button type="button" className="quiet" disabled={!presetChoice} onClick={loadPreset}>Загрузить шаблон</button>
+          <label className="field wide">
+            <span className="field-label">Название шаблона</span>
+            <input value={presetName} maxLength={120} onChange={e => setPresetName(e.target.value)} />
+          </label>
+          <button type="button" className="quiet" disabled={!presetName.trim() || busy !== null} onClick={savePreset}>Сохранить шаблон экспорта</button>
+          <button type="button" className="quiet" onClick={resetMemory} title="Последние настройки вкладок запоминаются сами; кнопка возвращает умолчания (фильтры скважин остаются)">Сбросить настройки к умолчаниям</button>
+        </div>
+      </details>
+
+      <div className="toolbar">
+        <button type="button" className="quiet" disabled={busy !== null} onClick={sync}>Взять сохранённые параметры разделов</button>
+      </div>
+
 
       {tabsRow}
       <TabWellFilter tab={current} choices={choices} form={form} projectId={project.id}
         onChange={(groups, wells) => setTabFilter(current, groups, wells)} />
-      {current === 'custom' ? (
-        <CustomCharts {...F} projectId={project.id} loadPlan={prepare} planned={planned} />
-      ) : current === 'pack' || current === 'ggh' || current === 'gis' ? (
-        <>
-          {current === 'pack' ? packPanel : current === 'gis' ? gisPanel : gghPanel}
-        </>
-      ) : (
-        <div className="param-bar">
-          <ModuleTab key={current} projectId={project.id} module={current} label={choices.modules.find(m => m.id === current)!.label}
-            enabled={modules.includes(current)} adoptPanels={adoptPanels} {...F}
-            onEnable={on => setEnabled(current, on)} />
-        </div>
+      {current === 'pack' ? packPanel : current === 'gis' ? gisPanel : current === 'ggh' ? gghPanel : (
+        <label className="toggle"><input type="checkbox" checked={modules.includes(current)}
+          onChange={e => setEnabled(current, e.target.checked)} /> Включить вкладку в выгрузку</label>
       )}
+      <div className="toolbar">
+        <button type="button" onClick={() => { setFormatPreview(null); setFormatOpen(true) }}>Формат…</button>
+      </div>
 
-      {modules.includes(current) && <div className="toolbar">
-        <button type="button" className="quiet" disabled={busy !== null || packNoSeasons}
-          onClick={() => editBranchFormat(current, previewModule === current ? chart : undefined)}>☀ Формат всей ветки</button>
-      </div>}
-      <details className="table-block">
-        <summary className="block-head"><h3>Общие настройки выгрузки и прежние правила оформления</h3></summary>
-        <AllStylePanel form={form} set={set} />
-        <ChartFormat {...F} modules={modules} projectId={project.id} ready={readyPlan} />
-        <AxisSettings {...F} modules={modules} />
-      </details>
+      {formatOpen && !formatPreview && <ExportFormatDialog subtitle={styleLabel(current, choices)}
+        sections={formatSections(current)} onClose={() => setFormatOpen(false)} />}
       {formatPreview && (() => {
         const fmt = branchFormat(formatPreview.module)
         const example = applyFormat(formatPreview.chart, fmt.doc)
-        return createPortal(<FormatPane chart={example} element={formatElement} onElement={setFormatElement}
-          scope="type" onScope={() => {}} scopeLabel={fmt.label} seriesScopeHint={fmt.seriesScopeHint} labels={fmt.labels} allYFit={fmt.allYFit} additionalSeries={fmt.additionalSeries}
+        return <FormatPane chart={example} element={formatElement} onElement={setFormatElement}
+          scope="type" onScope={() => {}} scopeLabel={fmt.label} seriesScopeHint={fmt.seriesScopeHint} allYFit={fmt.allYFit} additionalSeries={fmt.additionalSeries} sections={formatSections(formatPreview.module)}
           doc={fmt.doc} onDoc={fmt.onDoc} colorOf={colorOf(example)} looks={fmt.doc.series ?? {}}
-          onLooks={series => fmt.onDoc({ ...fmt.doc, series })} onReplace={fmt.onDoc} onClose={() => setFormatPreview(null)} />, document.body)
+          onLooks={series => fmt.onDoc({ ...fmt.doc, series })} onReplace={fmt.onDoc} onClose={() => { setFormatPreview(null); setFormatOpen(false) }} />
       })()}
 
-      <ChartLabels {...F} modules={modules} projectId={project.id} ready={readyPlan} />
+      {readyPlan && <WordLayout {...F} projectId={project.id} ready={readyPlan} revision={project.revision} />}
 
-      <WordLayout {...F} projectId={project.id} ready={readyPlan} revision={project.revision} />
-
-      <details className="table-block">
+      {planModules.some(m => choices.captions[m]) && <details className="table-block">
         <summary className="block-head"><h3>Word: подписи под графиками</h3></summary>
         <p className="muted pad">Подпись — настоящая подпись Word (поле «Рисунок»): на неё можно сослаться, она попадает в список рисунков. Доступные поля: {'{раздел}, {номер}, {скважина}, {горизонт}, {период}, {модуль}'}.
           Нумерация идет отдельно внутри каждого модуля.</p>
@@ -665,7 +678,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
             )
           })}
         </div>
-      </details>
+      </details>}
 
       <div className="toolbar">
         <Check {...F} field="auto" label="Автоматически обновлять предпросмотр" def={false} />
@@ -696,8 +709,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                 </select>
               </label>
               <div className="toolbar">
-                {!liveOn && previewModule && <button type="button" className="quiet" disabled={busy !== null}
-                  onClick={() => editBranchFormat(previewModule, chart)}>☀ Формат всей ветки</button>}
+
                 {extraSel && <span className="muted small-text">Пакет по фонду и ГГХ показываются картинкой файла.</span>}
                 {!extraSel && <label className="inline-field">Вид
                   <select value={live ? 'live' : 'image'} onChange={e => { setLive(e.target.value === 'live'); setExcludeMode(false) }}>
@@ -715,7 +727,11 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                     {!previewExclusions && ' Исключения проекта в этой выгрузке отключены, поэтому точки не выбираются.'}</p>
                   {excludeMode && <div className="note info">Щелкните по измеренной точке, чтобы исключить ее. Расчетные кривые и серые исключенные точки не выбираются.</div>}
                   {liveChart?.name === chart
-                    ? <ChartView key={liveChart.chart.id + chart} chart={liveChart.chart} format={branchFormat(previewModule)} excludeMode={excludeMode && previewExclusions} onExclude={excludePoint}
+                    ? <ChartView key={liveChart.chart.id + chart} chart={liveChart.chart} format={{ ...branchFormat(previewModule), open: element => {
+                        setFormatElement(element)
+                        setFormatPreview({ module: previewModule, chart: liveChart.chart })
+                        setFormatOpen(true)
+                      } }} excludeMode={excludeMode && previewExclusions} onExclude={excludePoint}
                         onDownload={async () => { throw new Error('Файлы выгрузки создаются кнопками «Сформировать архив» и «Создать отчет Word».') }} />
                     : <p className="pulse">Построение графика…</p>}
                 </>
@@ -813,7 +829,6 @@ function Title({ undo }: { undo: Undo }) {
     <header className="module-title">
       <div>
         <h1>Экспорт результатов</h1>
-        <p className="lede">Параметры выгрузки, предпросмотр каждой диаграммы, архивы и отчет Word.</p>
       </div>
       <UndoButtons undo={undo} />
     </header>
@@ -925,21 +940,14 @@ function Multi({ form, set, field, label, options, def, empty = 'ничего', 
   return <MultiSelect label={label} options={options} value={value} emptyMeaning={empty} prefix={prefix} onChange={v => set(field, v)} />
 }
 
-function ModuleTab({ module, label, enabled, onEnable, adoptPanels, ...F }: FieldProps & {
-  module: string; label: string; enabled: boolean; onEnable: (on: boolean) => void; adoptPanels: (module: string) => Promise<boolean>
+function ModuleTab({ module, label, adoptPanels, ...F }: FieldProps & {
+  module: string; label: string; adoptPanels: (module: string) => Promise<boolean>
 }) {
   const { form, choices } = F
-  const head = (
-    <Section title="Выгрузка">
-      <label className="toggle"><input type="checkbox" checked={enabled} onChange={e => onEnable(e.target.checked)} /><span>Включить {label} в выгрузку</span></label>
-    </Section>
-  )
-  if (!enabled) return <>{head}<p className="muted pad">Включите модуль для выбора графиков и таблиц.</p></>
-  if (module === 'object_pressure') return <>{head}<p className="muted pad">Пластовое давление объекта: один график и таблица замеров.</p></>
+  if (module === 'object_pressure') return null
   if (module === 'pressure_match') {
     return (
       <>
-        {head}
         <Section title="Кроссплот давлений">
           <Select {...F} field="pressure_pm_export_split" label="Построение при экспорте" def="all"
             options={[['all', 'Все выбранные вместе'], ['well', 'Отдельно по скважинам'], ['group', 'Отдельно по группам']]} />
@@ -954,7 +962,6 @@ function ModuleTab({ module, label, enabled, onEnable, adoptPanels, ...F }: Fiel
     const seasons = choices.water?.periods ?? []
     return (
       <>
-        {head}
         <Section title="Вынос воды и водный фактор">
           <Multi {...F} field="waterfactor_periods" label="Сезоны отбора" options={seasons} def={seasons.slice(-5)} />
           <Num {...F} field="waterfactor_start" label="Объём газа в пласте на начало данных, млн м³" def={0} min={0} max={1e9} step={100} />
@@ -971,10 +978,9 @@ function ModuleTab({ module, label, enabled, onEnable, adoptPanels, ...F }: Fiel
 
   if (module === 'gis_tiles') {
     const t = choices.gis_tiles
-    if (!t) return <>{head}<p className="muted pad">В проекте нет «Базы ГИС» (таблицы пачек).</p></>
+    if (!t) return null
     return (
       <>
-        {head}
         <Section title="Что строить">
           <Multi {...F} field="gis_tiles_wells" label="Скважины" options={t.wells} def={t.wells.slice(0, 3)} empty="ничего" />
           <Multi {...F} field="gis_tiles_packs" label="Пачки" options={t.packs} def={[]} empty="все" />
@@ -986,7 +992,6 @@ function ModuleTab({ module, label, enabled, onEnable, adoptPanels, ...F }: Fiel
           <Text {...F} field="gis_tiles_kg_min" label="Кг, %: от" def="" />
           <Text {...F} field="gis_tiles_kg_max" label="Кг, %: до" def="" />
         </Section>
-        <p className="muted pad">График на скважину и пачку: столбцы ГНТ по сезонам (голубой — закачка, красный — отбор) и линия Кг. Цвета, подписи, легенда и оси — в общих настройках «Формат» ниже; файлы, архив и Word — теми же кнопками, что у остальных вкладок. Границы осей выше — подсказка автоподбору, последнее слово за вами.</p>
       </>
     )
   }
@@ -1116,7 +1121,7 @@ function ModuleTab({ module, label, enabled, onEnable, adoptPanels, ...F }: Fiel
       </>
     )
   }
-  return <>{head}{body}</>
+  return body
 }
 
 function ChartsPick(F: FieldProps) {
@@ -1164,7 +1169,7 @@ function WordLayout({ form, set, choices, projectId, ready, revision }: FieldPro
         <div className="param-bar flat">
           <Section title="Лист">
             <Select {...F} field="word_orientation" label="Ориентация" def="portrait" options={[['portrait', 'Книжная'], ['landscape', 'Альбомная']]} />
-            <Select {...F} field="word_paper" label="Формат" def="A4" options={PAPER} />
+            <Select {...F} field="word_paper" label="Размер бумаги" def="A4" options={PAPER} />
             <Num {...F} field="word_margin_top" label="Поле сверху, мм" def={20} min={0} max={80} />
             <Num {...F} field="word_margin_bottom" label="Поле снизу, мм" def={20} min={0} max={80} />
             <Num {...F} field="word_margin_left" label="Поле слева, мм" def={25} min={0} max={80} />
@@ -1342,7 +1347,7 @@ function styleRows(modules: string[], choices: ExportChoices): string[] {
   return [...modules.filter(m => choices.modules.some(x => x.id === m)), ...(modules.includes('pack') ? ['pack'] : []), ...(choices.ggh && modules.includes('ggh') ? ['ggh'] : [])]
 }
 function styleLabel(m: string, choices: ExportChoices): string {
-  return m === 'ggh' ? 'ГГХ (Word)' : m === 'pack' ? 'Пакет по фонду' : choices.modules.find(x => x.id === m)?.label ?? m
+  return m === 'ggh' ? 'ГГХ' : m === 'gis' ? 'ГИС и ГВК' : m === 'pack' ? 'Пакет по фонду' : choices.modules.find(x => x.id === m)?.label ?? m
 }
 
 function AxisSettings({ form, set, choices, modules }: FieldProps & { modules: string[] }) {
@@ -1431,8 +1436,6 @@ function CustomCharts({ form, set, choices, projectId, loadPlan, planned }: Fiel
   const groups = Array.from(new Set((charts ?? []).map(c => c.module)))
   return (
     <div className="param-bar">
-      <p className="muted pad">Выберите график из семейства и поменяйте у него цвета наборов данных или пределы и деления осей: у остальных графиков останется общее оформление
-        (вкладки модулей и блоки ниже). «Сбросить» возвращает график к общему оформлению. Работает в предпросмотре, архиве и Word; сохраняется в шаблоне.</p>
       {error && <p className="error">{error}</p>}
       {charts && !charts.length && <p className="muted pad">Нет графиков: включите на вкладках модулей нужные и выберите скважины.</p>}
       {!charts && !error && <p className="muted pad">Загрузка перечня графиков…</p>}
