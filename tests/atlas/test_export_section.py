@@ -507,6 +507,29 @@ def test_extras_preview_lists_and_renders_pack_charts(env):
     assert client.post(url + '/extras-preview', json={'form': {'modules': ['pack']}, 'chart': 'нет'}).status_code == 404
 
 
+def test_preview_scene_uses_individual_and_branch_placements(env):
+    client, pid, _, _ = env
+    url = f'/api/projects/{pid}/export'
+    form = {**FORM, 'modules': ['gdi']}
+    charts = client.post(url + '/plan', json={'form': form}).json()['charts']
+    first, second = (chart['name'] for chart in charts[:2])
+
+    def title(name, options):
+        result = client.post(url + '/preview', json={'form': options, 'chart': name, 'scene': True})
+        assert result.status_code == 200, result.text
+        return next(part['box'] for part in result.json()['scene'] if part['id'] == 'title')
+
+    initial_second = title(second, form)
+    place = {'elements': {'title': {'dx': 0, 'dy': .08}}}
+    individual = {**form, 'fmt_chart_docs': {first: place}}
+    branch = {**form, 'fmt_gdi_doc': place}
+    assert title(first, individual) == title(first, branch)
+    assert title(second, individual) == initial_second
+    assert title(second, branch)[1] > initial_second[1] + .03
+    reset = {**branch, 'fmt_chart_docs': {second: {'elements': {'title': {'dx': 0, 'dy': 0}}}}}
+    assert title(second, reset) == initial_second
+
+
 def test_chart_format_single_chart_override(env):
     """Свои цвет и оси одного графика из семейства: перекрывают настройки типа, остальные графики не меняются."""
     import plotly.graph_objects as go

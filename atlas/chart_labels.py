@@ -151,17 +151,19 @@ class LabelledJob:
         return fit_figure(figure) if fit else figure      # шкалы — после оформления: ручное сильнее подбора
 
 
-def labelled(plan, form: Mapping[str, Any]):
+def labelled(plan, form: Mapping[str, Any], prefix: str = ''):
     """План выгрузки, в котором графики модулей с настроенными подписями строятся уже с ними."""
     from dataclasses import replace
     cfgs, formats = configs(form), chart_format.configs(form)
     own = chart_format.parse_overrides(form.get('fmt_overrides'))
-    documents = chart_format.branch_formats(form)
+    from .chart_style import merge_formats
+
+    documents, individual = chart_format.branch_formats(form), chart_format.chart_documents(form)
     jobs = []
     for job in plan.jobs:
         module = getattr(job, 'module', '') or ''
         look = chart_format.for_module(formats, module)
         if getattr(job, 'name', None) in own:
             look = chart_format.merge(look or chart_format.common(form), own[job.name])
-        jobs.append(LabelledJob(job, cfgs.get(module, {}), look, documents.get(module)))      # и без подписей: шкалы подбираются общей функцией (fit_figure)
+        jobs.append(LabelledJob(job, cfgs.get(module, {}), look, merge_formats(documents.get(module), individual.get(prefix + job.name))))      # и без подписей: шкалы подбираются общей функцией (fit_figure)
     return replace(plan, jobs=jobs)

@@ -14,6 +14,7 @@ interface Props {
   onDoc: (doc: ChartFormat) => void
   /** Двойной щелчок по элементу: открыть его оформление. */
   onFormat?: (e: SceneElement) => void
+  onSharePlace?: (id: string) => void
   /** Имена из оформления, которых на рисунке нет (сдвиг не применён). */
   missing?: string[]
   /** Находки проверки качества рисунка; снятые инженером приходят с пометкой skipped. */
@@ -35,7 +36,7 @@ function ghostStyle(e: SceneElement, image: string, offset: Offset): CSSProperti
     backgroundPosition: `${w < 1 ? (e.box[0] / (1 - w)) * 100 : 0}% ${h < 1 ? (e.box[1] / (1 - h)) * 100 : 0}%` }
 }
 
-export function ExportStage({ image, scene, alt, doc, onDoc, onFormat, missing = [], checks = [], busy }: Props) {
+export function ExportStage({ image, scene, alt, doc, onDoc, onFormat, onSharePlace, missing = [], checks = [], busy }: Props) {
   const frame = useRef<HTMLDivElement>(null)
   const [selected, setSelected] = useState<string | null>(null)
   const [hover, setHover] = useState<string | null>(null)
@@ -131,6 +132,8 @@ export function ExportStage({ image, scene, alt, doc, onDoc, onFormat, missing =
               {hidable(chosen) && (chosen.hidden
                 ? <button type="button" onClick={() => change(withPlace(doc, chosen.id, { hide: false }))}>Показать подпись</button>
                 : <button type="button" title="Убрать с рисунка только эту подпись (клавиша Delete)" onClick={() => change(withPlace(doc, chosen.id, { hide: true }))}>Скрыть подпись</button>)}
+              {onSharePlace && ['title', 'subtitle', 'legend', 'axis-title'].includes(chosen.kind) && isShifted(doc, chosen.id) &&
+                <button type="button" onClick={() => onSharePlace(chosen.id)}>Применить положение ко всей ветке</button>}
               {onFormat && <button type="button" onClick={() => onFormat(chosen)}>Формат…</button>}
             </>
           : <span className="muted">Так график выглядит в файле. Щёлкните по элементу, чтобы выделить его; двойной щелчок открывает «Формат». Заголовок, легенду, названия

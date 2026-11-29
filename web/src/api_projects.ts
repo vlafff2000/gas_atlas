@@ -171,6 +171,9 @@ export const exportApi = {
   plan: (pid: string, form: Form) => request<ExportPlan>(`${P(pid)}/export/plan`, json('POST', { form })),
   preview: async (pid: string, form: Form, chart: string) =>
     URL.createObjectURL(await (await send(`${P(pid)}/export/preview`, json('POST', { form, chart }))).blob()),
+  previewScene: (pid: string, form: Form, chart: string, extra: boolean) =>
+    request<{ image: string; scene: SceneElement[]; missing: string[]; checks: Finding[] }>(
+      `${P(pid)}/export/${extra ? 'extras-preview' : 'preview'}`, json('POST', { form, chart, scene: true })),
   extras: (pid: string, form: Form) => request<{ charts: { name: string; module: string }[] }>(`${P(pid)}/export/extras`, json('POST', { form })),
   extrasPreview: async (pid: string, form: Form, chart: string) =>
     URL.createObjectURL(await (await send(`${P(pid)}/export/extras-preview`, json('POST', { form, chart }))).blob()),

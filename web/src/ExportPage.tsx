@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { MultiSelect } from './MultiSelect'
 import { ChartView, colorOf } from './ChartView'
 import { ExportFormatDialog, FormatPane, type FormatElement, type FormatSection } from './FormatPane'
-import { applyFormat, type ChartFormat as FormatDoc } from './chartFormat'
+import { applyFormat, mergeFormats, type ChartFormat as FormatDoc } from './chartFormat'
 import { api, type Chart, type Series } from './api'
 import { WordViewerPane } from './WordViewer'
 import { exportApi, projectsApi, saveLink, type ExportChoices, type ExportPlan, type ExportResult, type Form, type LayoutCheck, type QualityReport, type WordPreview } from './api_projects'
@@ -14,7 +14,8 @@ import { ExportAnyChart } from './ExportAnyChart'
 import { AxisStyleFields, ChartStyleFields, Choice, Color, Num as FNum, SeriesExtraFields, compact } from './FormatFields'
 import { LINE_STYLES, MARKER_SHAPES, type Look } from './chartStyle'
 import type { AxisStyle, ChartStyle } from './api'
-import { ResizableFrame } from './ResizableFrame'
+import { ExportStage } from './ExportStage'
+import { formatTarget } from './exportStageLogic'
 import { PeriodDate } from './PeriodDate'
 import { Check, Num, Opt, Section, Select, SizePick, Text, type FieldProps as SharedFieldProps } from './exportFields'
 
@@ -83,10 +84,12 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const [planKey, setPlanKey] = useState('')
   const [showPreview, setShowPreview] = useState(false)
   const [chart, setChart] = useState('')
-  const [image, setImage] = useState<string | null>(null)
+  const [picture, setPicture] = useState<{ name: string; result: Awaited<ReturnType<typeof exportApi.previewScene>> } | null>(null)
+  const [pictureBusy, setPictureBusy] = useState(false)
   const [live, setLive] = useState(false)                    // предпросмотр: картинка файла или интерактивный график
   const [formatOpen, setFormatOpen] = useState(false)
-  const [formatPreview, setFormatPreview] = useState<{ module: string; chart: Chart } | null>(null)
+  const [formatPreview, setFormatPreview] = useState<{ module: string; chart: Chart; name?: string } | null>(null)
+  const [formatScope, setFormatScope] = useState<'chart' | 'type'>('type')
   const [formatElement, setFormatElement] = useState<FormatElement>('chart')
   const [liveChart, setLiveChart] = useState<{ name: string; chart: Chart } | null>(null)
   const [excludeMode, setExcludeMode] = useState(false)
@@ -104,7 +107,6 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const [toast, setToast] = useState<string | null>(null)
   const [presetName, setPresetName] = useState('')
   const [presetChoice, setPresetChoice] = useState('')
-  const [natural, setNatural] = useState<[number, number] | null>(null)    // размеры картинки предпросмотра: для автовысоты
   const closeToast = useCallback(() => setToast(null), [])
   const exclusions = form.exclusions !== false
 
@@ -209,19 +211,28 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     try { await work() } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
   const preview = () => run('preview', async () => { await prepare(); setShowPreview(true) })
-  const editBranchFormat = (module: string, name?: string) => run('preview', async () => {
+  const chartDocs = (form.fmt_chart_docs as Record<string, FormatDoc> | undefined) ?? {}
+  const putChartDoc = (name: string, doc: FormatDoc) => {
+    const next = { ...chartDocs }
+    if (Object.values(doc).some(v => v && Object.keys(v).length)) next[name] = doc
+    else delete next[name]
+    set('fmt_chart_docs', next)
+  }
+  const editBranchFormat = (module: string, name?: string, target?: FormatElement, single = false, series?: string) => run('preview', async () => {
     const branch = name ?? (await prepare()).charts.find(c => c.module === module)?.name
     if (!branch) throw new Error('В этой ветке нет графиков для выбранных данных.')
     const example = await exportApi.chart(project.id, form, branch, module)
     setFormatOpen(true)
-    setFormatElement('chart')
-    setFormatPreview({ module, chart: example })
+    const index = series ? example.series.findIndex(row => row.name === series) : -1
+    setFormatElement(index >= 0 ? 'series:' + index : target ?? 'chart')
+    setFormatScope(single ? 'chart' : 'type')
+    setFormatPreview({ module, chart: example, name: branch })
   })
   const branchFormat = (module: string) => ({
     doc: module === 'response' ? responseFormat((form.fmt_response_doc as FormatDoc | undefined) ?? {})
       : (form[`fmt_${module}_doc`] as FormatDoc | undefined) ?? {},
-    onDoc: ({ chart, axes, series }: FormatDoc) => {
-      const next = { chart, axes, series }
+    onDoc: ({ chart, axes, series, elements }: FormatDoc) => {
+      const next = { chart, axes, series, elements }
       set(`fmt_${module}_doc`, module === 'response' ? responseFormat(next) : next)
     },
     additionalSeries: module === 'response' ? RESPONSE_PRESSURE_SERIES : undefined,
@@ -283,11 +294,16 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     if (name !== chart) { setChart(name); return }
     let alive = true
     const isExtra = EXTRAS.includes(shownPlan.charts.find(c => c.name === name)?.module ?? '')
-    ;(isExtra ? exportApi.extrasPreview : exportApi.preview)(project.id, form, name).then(u => { if (alive) setImage(old => { if (old) URL.revokeObjectURL(old); return u }); else URL.revokeObjectURL(u) })
-      .catch(e => alive && setError('Не удалось отобразить этот график: ' + (e as Error).message))
-    return () => { alive = false }
+    setPictureBusy(true)
+    const timer = window.setTimeout(() => {
+      exportApi.previewScene(project.id, form, name, isExtra)
+        .then(result => { if (alive) setPicture({ name, result }) })
+        .catch(e => { if (alive) { setPicture(null); setError('Не удалось отобразить этот график: ' + (e as Error).message) } })
+        .finally(() => { if (alive) setPictureBusy(false) })
+    }, 180)
+    return () => { alive = false; clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shownPlan, showPreview, chart, liveOn, form.width, form.height, form.look, form.font, form.font_size, labelsKey])
+  }, [shownPlan, showPreview, chart, liveOn, form.width, form.height, form.look, form.font, form.font_size, form.pack_per_page, form.dpi, form.style_legend, form.style_points, form.style_grid, labelsKey])
 
   // Открытый предпросмотр обновляется сам, когда меняется проект (исключили точку).
   useEffect(() => {
@@ -652,11 +668,21 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
         sections={formatSections(current)} onClose={() => setFormatOpen(false)} />}
       {formatPreview && (() => {
         const fmt = branchFormat(formatPreview.module)
-        const example = applyFormat(formatPreview.chart, fmt.doc)
+        const name = formatPreview.name
+        const own = name ? chartDocs[name] ?? {} : {}
+        const individual = !!name && formatScope === 'chart'
+        const doc = individual ? own : fmt.doc
+        const update = individual ? (next: FormatDoc) => putChartDoc(name!, next) : fmt.onDoc
+        const example = applyFormat(formatPreview.chart, mergeFormats(fmt.doc, own))
         return <FormatPane chart={example} element={formatElement} onElement={setFormatElement}
-          scope="type" onScope={() => {}} scopeLabel={fmt.label} seriesScopeHint={fmt.seriesScopeHint} allYFit={fmt.allYFit} additionalSeries={fmt.additionalSeries} sections={formatSections(formatPreview.module)}
-          doc={fmt.doc} onDoc={fmt.onDoc} colorOf={colorOf(example)} looks={fmt.doc.series ?? {}}
-          onLooks={series => fmt.onDoc({ ...fmt.doc, series })} onReplace={fmt.onDoc} onClose={() => { setFormatPreview(null); setFormatOpen(false) }} />
+          scope={formatScope} onScope={s => setFormatScope(s === 'chart' ? 'chart' : 'type')}
+          scopeLabel={name ? undefined : fmt.label} scopes={name ? [['chart', 'Этот график'], ['type', fmt.label]] : undefined}
+          seriesScopeHint={!individual ? fmt.seriesScopeHint : undefined} allYFit={fmt.allYFit}
+          additionalSeries={fmt.additionalSeries} sections={formatSections(formatPreview.module)}
+          doc={doc} onDoc={update} colorOf={colorOf(example)} looks={doc.series ?? {}}
+          onLooks={series => update({ ...doc, series })}
+          onReplace={next => update({ ...next, elements: doc.elements, checks: doc.checks })}
+          onClose={() => { setFormatPreview(null); setFormatOpen(false) }} />
       })()}
 
       {readyPlan && <WordLayout {...F} projectId={project.id} ready={readyPlan} revision={project.revision} />}
@@ -709,6 +735,15 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                 </select>
               </label>
               <div className="toolbar">
+                {[-1, 1].map(step => {
+                  const position = shownPlan.charts.findIndex(c => c.name === chart)
+                  const next = position < 0 ? undefined : shownPlan.charts[position + step]
+                  return <button key={step} type="button" disabled={!next} onClick={() => next && setChart(next.name)}>
+                    {step === -1 ? 'Предыдущий график' : 'Следующий график'}
+                  </button>
+                })}
+              </div>
+              <div className="toolbar">
 
                 {extraSel && <span className="muted small-text">Пакет по фонду и ГГХ показываются картинкой файла.</span>}
                 {!extraSel && <label className="inline-field">Вид
@@ -727,9 +762,11 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                     {!previewExclusions && ' Исключения проекта в этой выгрузке отключены, поэтому точки не выбираются.'}</p>
                   {excludeMode && <div className="note info">Щелкните по измеренной точке, чтобы исключить ее. Расчетные кривые и серые исключенные точки не выбираются.</div>}
                   {liveChart?.name === chart
-                    ? <ChartView key={liveChart.chart.id + chart} chart={liveChart.chart} format={{ ...branchFormat(previewModule), open: element => {
+                    ? <ChartView key={liveChart.chart.id + chart} chart={liveChart.chart} format={{ ...branchFormat(previewModule),
+                      doc: mergeFormats(branchFormat(previewModule).doc, chartDocs[chart]), open: element => {
                         setFormatElement(element)
-                        setFormatPreview({ module: previewModule, chart: liveChart.chart })
+                        setFormatScope('type')
+                        setFormatPreview({ module: previewModule, chart: liveChart.chart, name: chart })
                         setFormatOpen(true)
                       } }} excludeMode={excludeMode && previewExclusions} onExclude={excludePoint}
                         onDownload={async () => { throw new Error('Файлы выгрузки создаются кнопками «Сформировать архив» и «Создать отчет Word».') }} />
@@ -737,17 +774,32 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                 </>
               ) : (
                 <>
-                  <p className="muted small-text">Макет статического файла в выбранном размере. Тяните за края и углы рамки, чтобы изменить ширину и высоту (Shift на углу сохраняет пропорции); размер попадёт в выгрузку. Для предпросмотра используется 150 DPI.
-                    Чтобы исключать точки, переключите вид на «Интерактивный график».</p>
-                  {image ? (() => {
-                    const wMm = (form.width as number | undefined) ?? 220
-                    const hMm = (form.height as number | undefined) ?? (natural ? Math.round(wMm * natural[1] / natural[0]) : Math.round(wMm * 0.68))
-                    return (
-                      <ResizableFrame widthMm={wMm} heightMm={hMm} onResize={(w, h) => { set('width', w); set('height', h) }}>
-                        <img className="export-preview" src={image} alt={chart} draggable={false}
-                          onLoad={e => setNatural([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} />
-                      </ResizableFrame>
-                    )
+                  {picture?.name === chart ? (() => {
+                    const branch = branchFormat(previewModule)
+                    const own = chartDocs[chart] ?? {}
+                    const result = picture.result
+                    const stage = { ...own, elements: mergeFormats(branch.doc, own).elements }
+                    const changeStage = (next: FormatDoc) => {
+                      const elements = { ...own.elements }
+                      for (const id of new Set([...Object.keys(stage.elements ?? {}), ...Object.keys(next.elements ?? {})])) {
+                        if (JSON.stringify(stage.elements?.[id]) === JSON.stringify(next.elements?.[id])) continue
+                        const place = next.elements?.[id]
+                        if (place) elements[id] = place
+                        else if (branch.doc.elements?.[id]) elements[id] = { dx: 0, dy: 0 }
+                        else delete elements[id]
+                      }
+                      putChartDoc(chart, { ...own, elements, checks: next.checks })
+                    }
+                    return <ExportStage key={chart} alt={chart} {...result} doc={stage} onDoc={changeStage} busy={pictureBusy}
+                      onFormat={e => editBranchFormat(previewModule, chart, e.series ? 'chart' : formatTarget(e, []), true, e.series)}
+                      onSharePlace={id => {
+                        const place = stage.elements?.[id]
+                        if (!place) return
+                        branch.onDoc({ ...branch.doc, elements: { ...branch.doc.elements, [id]: place } })
+                        const elements = { ...own.elements }
+                        delete elements[id]
+                        putChartDoc(chart, { ...own, elements })
+                      }} />
                   })() : <p className="pulse">Построение графика…</p>}
                 </>
               )}

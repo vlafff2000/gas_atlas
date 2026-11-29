@@ -8,7 +8,7 @@ import { SeriesLookFields } from './ChartSettings'
 import { projectFormats, usePref } from './chartPrefs'
 import type { AxisFormat, AxisName, ChartFormat } from './chartFormat'
 import { lookForSeries, seriesLookKey, type Look } from './chartStyle'
-import { AxisScaleFields, AxisStyleFields, ChartStyleFields, Commit, FitChoice, Num, SeriesExtraFields, compact } from './FormatFields'
+import { AxisScaleFields, AxisStyleFields, ChartStyleFields, CollapsibleFormatFields, Commit, FitChoice, FormatGroup, Num, SeriesExtraFields, compact } from './FormatFields'
 import { pointKeys } from './labelPick'
 import type { FormatScope } from './projectLooks'
 
@@ -122,6 +122,7 @@ interface Props {
   onReplace: (doc: ChartFormat) => void
   /** Оформление одного графика (страница выгрузки): вместо выбора уровня показывается подпись. */
   scopeLabel?: string
+  scopes?: [FormatScope, string][]
   allYFit?: boolean
   additionalSeries?: readonly Series[]
   seriesScopeHint?: string
@@ -144,7 +145,7 @@ function Brush({ kind, value, paste }: { kind: 'chart' | 'axis' | 'series'; valu
   </>
 }
 
-export function FormatPane({ chart, element, onElement, scope, onScope, doc, onDoc, colorOf, looks, onLooks, onClose, onReplace, scopeLabel, seriesScopeHint, labels, plain, withAxes, allYFit, additionalSeries, sections }: Props) {
+export function FormatPane({ chart, element, onElement, scope, onScope, doc, onDoc, colorOf, looks, onLooks, onClose, onReplace, scopeLabel, scopes, seriesScopeHint, labels, plain, withAxes, allYFit, additionalSeries, sections }: Props) {
   const axes = plain && !withAxes ? [] : AXES.filter(n => n === 'x' || n === 'y' || chart[n])
   const [kind, id] = plain && !withAxes && element.startsWith('axis') ? ['chart', ''] : element.split(':')
   const axisName = (kind === 'axis' && axes.includes(id as AxisName) ? id : 'x') as AxisName
@@ -161,14 +162,14 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
   const section = kind === 'options' ? sections?.find(item => item.id === id) : undefined
 
   return (
+    <CollapsibleFormatFields.Provider value={!!sections?.length}>
     <Dialog title="Формат" subtitle={chart.title} onClose={onClose} dockRight>
       <div className="cs-scope">
         {seriesScopeHint ? 'Оформление действует на:' : 'Оформление графика и осей действует на:'}
         {scopeLabel ? <b>{scopeLabel}</b> : (
           <select value={scope} onChange={e => onScope(e.target.value as FormatScope)} aria-label="Уровень оформления">
-            <option value="chart">только этот график</option>
-            <option value="type">графики этого раздела</option>
-            <option value="project">все графики проекта</option>
+            {(scopes ?? [['chart', 'только этот график'], ['type', 'графики этого раздела'], ['project', 'все графики проекта']])
+              .map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>)}
       </div>
       <TemplateBar current={{ ...doc, series: Object.keys(looks).length ? looks : undefined }} onReplace={onReplace} />
@@ -176,9 +177,12 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
         <ul className="cs-list">
           {sections && <FormatSections sections={sections} selected={section?.id ?? ''} onSelect={id => onElement('options:' + id)} />}
           <li><button type="button" aria-pressed={kind === 'chart'} onClick={() => onElement('chart')}><i style={{ background: 'var(--line)' }} /><span>График</span></button></li>
+          {axes.length > 0 && <li><details open={kind === 'axis' || undefined}><summary>Оси</summary><ul>
           {axes.map(n => (
             <li key={n}><button type="button" aria-pressed={kind === 'axis' && axisName === n} onClick={() => onElement('axis:' + n)}>
               <i style={{ background: chart[n]?.color ?? 'var(--line)' }} /><span>{AXIS_TITLE[n]}</span></button></li>))}
+          </ul></details></li>}
+          {series.length > 0 && <li><details open={kind === 'series' || undefined}><summary>Ряды</summary><ul>
           {series.map((item, i) => {
             const key = seriesLookKey(item)
             if (item.format_label && formatKeys.has(key)) return null
@@ -186,6 +190,7 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
             return <li key={'s' + i}><button type="button" aria-pressed={kind === 'series' && (item.format_label ? !!s && seriesLookKey(s) === key : s === item)} onClick={() => onElement('series:' + i)} title={item.name}>
               <i style={{ background: colorOf(item) }} /><span>{item.format_label || item.name}</span></button></li>
           })}
+          </ul></details></li>}
         </ul>
         <div className={section ? 'cs-editor export-format-fields' : 'cs-editor'}>
           {section?.content}
@@ -213,14 +218,13 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
             {axisName !== 'x' && axis?.scale === 'value' && <Num label="Число основных интервалов на всех осях Y"
               value={doc.chart?.y_intervals} min={1} max={150} onChange={v => setChart({ y_intervals: v === undefined ? undefined : Math.round(v) })} />}
             <AxisStyleFields value={doc.axes?.[axisName] ?? {}} set={setAxis} time={axis?.scale === 'time'} categories={axisName === 'x' && axis?.scale === 'category' ? axis.categories ?? undefined : undefined} />
-            {(axis?.scale === 'value' || axis?.scale === 'time') && <fieldset>
-              <legend>Разрыв оси</legend>
+            {(axis?.scale === 'value' || axis?.scale === 'time') && <FormatGroup title="Разрыв оси">
               <div className="cs-row">
                 <Commit label="Вырезать от" value={doc.axes?.[axisName]?.break_from} placeholder={axis.scale === 'time' ? 'дд.мм.гггг' : 'число'} onChange={v => setAxis({ break_from: v || undefined })} />
                 <Commit label="до" value={doc.axes?.[axisName]?.break_to} placeholder={axis.scale === 'time' ? 'дд.мм.гггг' : 'число'} onChange={v => setAxis({ break_to: v || undefined })} />
               </div>
               <p className="cs-hint">Диапазон между значениями не показывается, на оси ставится знак разрыва. Применяется, когда заполнены оба поля (Enter или выход из поля).</p>
-            </fieldset>}
+            </FormatGroup>}
             <p className="cs-hint">Ручные значения главнее автоподбора.</p>
             <div className="cs-actions">
               <Brush kind="axis" value={doc.axes?.[axisName]} paste={v => setAxis(v as Partial<AxisFormat>)} />
@@ -245,5 +249,6 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
         </div>
       </div>
     </Dialog>
+    </CollapsibleFormatFields.Provider>
   )
 }
