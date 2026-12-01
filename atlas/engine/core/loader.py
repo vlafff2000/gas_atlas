@@ -24,6 +24,7 @@ ALIASES = {
     'horizon': ['горизонт', 'пласт', 'horizon', 'formation'],
     'level': ['уровень', 'уровеньжидкости', 'уровеньчисло', 'нуст', 'уст', 'ну', 'level'],
     'pressure': ['рплпривед', 'рплприв', 'приведенноедавление', 'pressure', 'рплприведенное'],
+    'p_excess': ['ризб', 'p_excess', 'избыточноедавление', 'избыточноеустьевоедавление'],
     'group': ['группа', 'источник', 'group', 'source'],
     'subgroup': ['подгруппа', 'номерподгруппы', 'subgroup'],
     'season': ['сезон', 'season'], 'year': ['год', 'year'],
@@ -81,7 +82,7 @@ def column_map(labels, rows=None):
     for field, aliases in ALIASES.items():
         aliases = [norm(x) for x in aliases]
         matches = [i for i, n in enumerate(normalized) if n in aliases]
-        if not matches and field in ('q', 'level', 'p_res', 'p_bh', 'pressure', 'plan_volume')+tuple(WELL_ALIASES):
+        if not matches and field in ('q', 'level', 'p_res', 'p_bh', 'pressure', 'p_excess', 'plan_volume')+tuple(WELL_ALIASES):
             # Recognize unit-bearing labels, without confusing Рпл with Рпл привед.
             for i, value in enumerate(labels):
                 base = re.split(r'[,\[(]', str(value))[0]
@@ -373,7 +374,7 @@ def detect_layout(head,module='auto'):
             detected='annulus';header=i;break
         if {'well','date'} <= mapping.keys():
             if module != 'auto': detected=module
-            elif 'horizon' in mapping and ('level' in mapping or 'pressure' in mapping): detected='response'
+            elif 'horizon' in mapping and {'level', 'pressure', 'p_excess'} & mapping.keys(): detected='response'
             elif ('q' in mapping and ('dp2' in mapping or {'p_res','p_bh'}<=mapping.keys())) or {'a_db','b_db'}<=mapping.keys() and 'q' in mapping: detected='gdi'
             elif {'a_db','b_db'}<=mapping.keys(): detected='gdi'        # только коэффициенты a и b: ни Q, ни давлений
             elif 'q' in mapping: detected='production'
@@ -470,7 +471,7 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                     if col in df:
                         supplied=df[col].notna()&df[col].astype(str).str.strip().ne('')&~nodata(df[col])
                         reasons.loc[supplied&numeric(df[col]).isna()]='Некорректное давление в поле '+col
-            for col in ('q','p','hours','p_res','p_bh','dp2','a_db','b_db','pressure','level','plan_volume')+WATER_FACTOR_NEW+('water_day',):
+            for col in ('q','p','hours','p_res','p_bh','dp2','a_db','b_db','pressure','p_excess','level','plan_volume')+WATER_FACTOR_NEW+('water_day',):
                 if col in df:
                     hit=nodata(df[col])
                     if hit.any():
@@ -489,7 +490,7 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                         reasons.loc[df[col].lt(0)]='Давление не может быть отрицательным'
             if not wide and header>=0:
                 done=set()
-                for col in ('p_res','p_bh','pressure','p_wellhead','p_line','dp2'):
+                for col in ('p_res','p_bh','pressure','p_excess','p_wellhead','p_line','dp2'):
                     if col not in df or col not in mapping: continue
                     label=str(head[header][mapping[col]])
                     factor=pressure_factor(label)
@@ -539,7 +540,10 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                 reasons.loc[df.horizon.eq('')]='Не указан горизонт'
                 if 'level' not in df:df['level']=np.nan
                 if 'pressure' not in df:df['pressure']=np.nan
-                reasons.loc[df.level.isna() & df.pressure.isna()]='Не распознаны уровень и давление: требуется хотя бы один показатель'
+                if 'p_excess' in df:
+                    df['p_excess'] = df.p_excess.where(df.p_excess.ge(0))
+                fields = [field for field in ('level', 'pressure', 'p_excess') if field in df]
+                reasons.loc[df[fields].isna().all(axis=1)]='Не распознаны уровень и давление: требуется хотя бы один показатель'
                 reasons.loc[supplied_level & df.level.isna()]='Уровень не распознан: допустимо число или число с единицей «м»'
                 reasons.loc[supplied_pressure & df.pressure.isna()]='Некорректное давление'
                 reasons.loc[df.pressure.lt(0)]='Давление не может быть отрицательным'

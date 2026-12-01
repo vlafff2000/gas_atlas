@@ -154,7 +154,7 @@ def _plan(frames,mapping,settings,options,raw_frames=None):
             if use_atlas_data and cfg.get('dates_explicit') and len(span)==2 and object_pressure is not None:
                 object_pressure = object_pressure[object_pressure.date.between(pd.Timestamp(span[0]),pd.Timestamp(span[1]))]
             level_band = 'overlay' if use_atlas_data else cfg.get('level_band', 'overlay')
-            # «control» — контрольные горизонты: все скважины горизонта на одном графике, только уровень;
+            # «control» — контрольные горизонты: все скважины горизонта на одном графике, уровень и Ризб;
             # «working» — рабочие горизонты: график на каждую скважину, уровень и давление на двух шкалах.
             sets_=[(d,cfg.get('split','horizon'),cfg.get('view','separate'),'')] if mode=='all' else []
             if mode in ('control','both'):sets_.append((d[~d.horizon.isin(working)],'horizon','level','контроль · '))
@@ -164,8 +164,7 @@ def _plan(frames,mapping,settings,options,raw_frames=None):
                 sets={'Все выбранные':dj} if split=='all' else {str(label):part for label,part in dj.groupby('well' if split=='well' else 'horizon')};metrics=['level','pressure'] if view=='separate' else [view]
                 for label,part in sets.items():
                     for metric in metrics:
-                        if metric!='combined' and (metric not in part or not part[metric].notna().any()):continue
-                        if metric=='combined' and not any(col in part and part[col].notna().any() for col in ('level','pressure')):continue
+                        if not response.has_chart(part, metric, view):continue
                         name=tag+label+' · '+{'level':'уровень','pressure':'давление','combined':'уровень и давление'}[metric]
                         add(name,charts.response_chart,part,working,metric,title=charts.response_title(ordered(part.well),label,split),interactive=False,color_map=charts.well_colors(raw_frames[module].well),object_pressure=object_pressure,manometer_wells=settings.get('manometer_wells',[]),by_well=split=='well',pressure_horizons=ordered(raw_frames[module].loc[raw_frames[module].pressure.notna(),'horizon']) if 'pressure' in raw_frames[module] else [],level_band=level_band, data_limits=use_atlas_data)
             tables['Реагирование']=response.statistics(d)

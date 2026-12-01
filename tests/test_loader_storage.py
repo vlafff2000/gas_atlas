@@ -156,3 +156,15 @@ def test_named_atlas_folder_keeps_project_id_on_rename(tmp_path):
     assert store.manifest(pid)['id'] == pid
     assert store.path(pid).name == 'Проект 2026'
     assert not data.raw('production').empty
+
+
+def test_response_import_preserves_excess_as_independent_pressure(tmp_path):
+    p = put(tmp_path, 'Скважина;Дата;Горизонт;Уровень жидкости;Избыточное устьевое давление, МПа;Рпл привед\n'
+                      '132;11.01.2025;Окский;-30;0;\n'
+                      '132;12.01.2025;Окский;;0,5;\n'
+                      '132;13.01.2025;Окский;;;75\n')
+    d = load_file(p).frames['response']
+    assert d.level.iloc[0] == -30 and d.p_excess.iloc[0] == 0
+    assert d.p_excess.iloc[1] == pytest.approx(5.098581, rel=1e-5)
+    assert d.pressure.iloc[2] == 75 and pd.isna(d.p_excess.iloc[2])
+    assert pd.isna(d.pressure.iloc[1])

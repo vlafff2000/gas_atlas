@@ -8,14 +8,17 @@
 from __future__ import annotations
 
 import io
+import re
 
 import pandas as pd
+
+from .loader import date_order, dates, numeric, pressure_factor
 
 KIND = 'pressure_survey'
 SHEET = 'Данные'
 COLUMNS = ['well', 'date', 'category', 'horizon', 'p_wellhead', 'p_excess', 'p_res', 'level', 'note', 'source', 'group']
 SOURCE = {'Скважина': 'well', 'Дата': 'date', 'Категория': 'category', 'Горизонт': 'horizon', 'Руст': 'p_wellhead',
-          'Избыточное давление': 'p_excess', 'Рпл': 'p_res', 'Уровень жидкости': 'level', 'Примечание': 'note',
+          'Избыточное давление': 'p_excess', 'Избыточное устьевое давление': 'p_excess', 'Ризб': 'p_excess', 'Рпл': 'p_res', 'Уровень жидкости': 'level', 'Примечание': 'note',
           'Источник': 'source', 'ГСП': 'group'}
 NUMERIC = ('p_wellhead', 'p_excess', 'p_res', 'level')
 TEXT = ('category', 'horizon', 'note', 'source', 'group')
@@ -48,20 +51,27 @@ def read(name: str, content: bytes) -> tuple[pd.DataFrame, list[str]]:
     src = sheets.get(SHEET)
     if src is None or not NEED <= set(map(str, src.columns)):
         raise ValueError('нет листа «Данные» с колонками Скважина, Дата, Категория, Руст. Нужна «БД давлений по замерам» из «Работы с исходными данными»')
+    excess_header = next((c for c in src if SOURCE.get(re.split(r'[,\[(]', str(c), maxsplit=1)[0].strip()) == 'p_excess'), None)
+    if excess_header is not None:
+        src = src.rename(columns={excess_header: 'p_excess'})
     d = src.rename(columns=lambda c: SOURCE.get(str(c).strip(), c))
     for col in COLUMNS:
         if col not in d:
             d[col] = pd.NA
     d = d[COLUMNS].copy()
     d['well'] = d['well'].map(_well)
-    d['date'] = pd.to_datetime(d['date'], errors='coerce', dayfirst=True)
+    d['date'] = dates(d.date, date_order(d.date))
     warnings: list[str] = []
     bad = d.well.eq('') | d.date.isna()
     if bad.any():
         warnings.append(f'Пропущено строк без номера скважины или даты: {int(bad.sum())}')
     d = d[~bad]
     for col in NUMERIC:
-        d[col] = pd.to_numeric(d[col], errors='coerce')
+        d[col] = numeric(d[col], level=col == 'level')
+    invalid_excess = d.p_excess.lt(0)
+    if invalid_excess.any():
+        warnings.append(f'Пропущено отрицательных значений избыточного давления: {int(invalid_excess.sum())}')
+    d['p_excess'] = d.p_excess.mask(invalid_excess) * (pressure_factor(excess_header) or 1)
     for col in TEXT:
         d[col] = d[col].map(lambda v: '' if v is None or pd.isna(v) else str(v).strip())
     d = d.drop_duplicates(['well', 'date'], keep='last').reset_index(drop=True)

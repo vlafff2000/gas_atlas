@@ -1,6 +1,7 @@
 """«БД давлений по замерам» (месячные отчёты, База ПХГ): распознавание, загрузка во вкладке «Импорт», замена по скважине и дате,
 чек-лист и ряд Рпл на графике «Производительность скважин»."""
 import io
+from zipfile import ZipFile
 
 import numpy as np
 import pandas as pd
@@ -62,3 +63,61 @@ def test_checklist_lists_survey(env):
     Imports(projects).survey_load(pid, 'a.xlsx', book(ROWS), 'new')
     items = {i['key']: i for i in import_checklist.build(projects.manifest(pid))}
     assert items['pressure_survey']['count'] == 3 and 'Производительность' in items['pressure_survey']['used']
+
+
+def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
+    client, pid, projects = env
+    well = '702'
+    rows = [
+        [well, '2025-02-01', 'Контрольный', 'Наблюдательная', None, 0, None, -125, '', ''],
+        [well, '2025-03-01', 'Контрольный', 'Наблюдательная', None, '2,5', None, 0, '', ''],
+        [well, '2025-04-01', 'Контрольный', 'Наблюдательная', None, None, None, -5, '', ''],
+        [well, '2025-05-01', 'Контрольный', 'Наблюдательная', None, -7, None, -3, '', ''],
+    ]
+    Imports(projects).survey_load(pid, 'Замеры.xlsx', book(rows), 'new')
+    form = {'modules': ['response'], 'response_wells': [well], 'response_split': 'well',
+            'formats': ['csv', 'svg']}
+    root = f'/api/projects/{pid}'
+
+    def interactive(view):
+        reply = client.post('/api/modules/response/run', json={
+            'project': pid, 'params': {'wells': [well], 'view': view, 'split': 'well'}})
+        assert reply.status_code == 200, reply.text
+        return reply.json()['charts'][0]
+
+    def exporting(view):
+        params = {**form, 'response_view': view}
+        r = client.post(root + '/export/plan', json={'form': params})
+        assert r.status_code == 200, r.text
+        name = r.json()['charts'][0]['name']
+        r = client.post(root + '/export/chart', json={'form': params, 'chart': name, 'for_format': True})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    for view in ('level', 'separate', 'pressure', 'combined'):
+        for chart in (interactive(view), exporting(view)):
+            level = next(s for s in chart['series'] if s['name'] == 'Уровень жидкости')
+            excess = next(s for s in chart['series'] if s['name'] == 'Ризб')
+            assert excess['x'] == ['2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01']
+            assert excess['y'] == [0, 2.5, None, None]
+            assert level['y'] == [-125, 0, -5, -3]
+            assert excess['format_label'] == 'Ризб' and excess['axis'] == 'y'
+            assert excess['color'] != level['color'] and excess['legend']
+            assert level['axis'] == 'y2' and chart['y2']['inverse']
+            assert not chart['y']['inverse']
+
+    names = client.post(root + '/export/series', json={'form': form}).json()['series']['response']
+    assert 'Ризб' in names
+    excess = next(s for s in interactive('level')['series'] if s['name'] == 'Ризб')
+    r = client.post(root + '/exclusions', json={'dataset': 'response', 'add': [excess['ids'][1]]})
+    assert r.status_code == 200 and r.json()['added'] == 1, r.text
+    for chart in (interactive('level'), exporting('level')):
+        assert next(s for s in chart['series'] if s['name'] == 'Ризб')['y'] == [0, None, None, None]
+        assert next(s for s in chart['series'] if s['name'] == 'Уровень жидкости')['y'][1] == 0
+
+    r = client.post(root + '/export/archive', json={'form': {**form, 'response_view': 'level'}})
+    assert r.status_code == 200 and not r.json()['errors'], r.text
+    archive = projects.store.path(pid) / 'exports' / r.json()['files'][0]
+    with ZipFile(archive) as pack:
+        assert any('Ризб' in pack.read(name).decode('utf-8-sig') for name in pack.namelist() if name.endswith('.csv'))
+        assert any('Ризб' in pack.read(name).decode('utf-8') for name in pack.namelist() if name.endswith('.svg'))

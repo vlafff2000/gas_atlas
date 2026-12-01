@@ -26,7 +26,7 @@ from atlas.engine.core.performance import Project as FrameCache
 from atlas.engine.core.storage import Store
 from atlas.engine.core import storage_path
 from atlas import navigation
-from atlas.engine.modules import seasons
+from atlas.engine.modules import response, seasons
 from atlas.engine.core.config import parse_wells
 
 from .contract import Data, MissingData, ParamError
@@ -233,6 +233,9 @@ class Projects:
         cache = self._cache(pid, m)
         settings = {**DEFAULT_SETTINGS, **m.get('settings', {})}
         raw = self._raw_frames(pid, m)
+        combined_response = response.with_survey(raw.get('response'), raw.get('pressure_survey'))
+        if combined_response is not None:
+            raw['response'] = combined_response
         unit_notes: list[str] = []
         for name in ('gis_packs', 'gis_intervals', 'gis_observations', 'gis_thermobaric', 'gis_filling', 'gis_annotations'):       # проекты, собранные старой выгрузкой: «№21», доли с процентами
             if name in raw and not raw[name].empty:
@@ -386,6 +389,10 @@ class Projects:
         """Как ``PointControls.change`` в 5.8: одна операция — одна запись журнала с состоянием до и после."""
         m = self.manifest(pid)
         raw = self._raw_frames(pid, m)
+        if dataset is DatasetKind.RESPONSE:
+            combined = response.with_survey(raw.get('response'), raw.get('pressure_survey'))
+            if combined is not None:
+                raw['response'] = combined
         if dataset is DatasetKind.OBJECT_PRESSURE:
             from .modules.an_report import object_pressure_of
             derived = object_pressure_of(self.data(pid))[0]
