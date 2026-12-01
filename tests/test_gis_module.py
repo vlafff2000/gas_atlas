@@ -732,3 +732,15 @@ def test_planshet_tracks_carry_gis_notes_for_the_track_date():
     assert {(n['kind'], n['top'], n['bottom']) for n in autumn['notes']} == {('Заглинизированный прослой', 777.5, 778.0), ('Ремонт', None, None)}
     spring = next(t for t in tracks if t['date'] == '30.03.2024')
     assert [n['kind'] for n in spring['notes']] == ['Старая']
+
+
+def test_planshet_gvk_and_interval_labels_are_optional():
+    packs = _frame()
+    data = {GIS: packs, DatasetKind.GIS_INTERVALS: _intervals()}
+    default = GisModule().run(data, _params(wells=['115'], view='planshet', seasons=[])).charts[0].figure.data
+    selected = GisModule().run(data, _params(wells=['115'], view='planshet', seasons=[],
+                                            planshet_gvk=False, planshet_kg_labels=True)).charts[0].figure.data
+    assert default['show_gvk'] is True and default['show_kg_labels'] is False
+    assert selected['show_gvk'] is False and selected['show_kg_labels'] is True
+    assert selected['tracks'] == default['tracks']
+    assert any(bar['kg'] == 0.6 for t in selected['tracks'] for bar in t['bars'])

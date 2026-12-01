@@ -166,7 +166,8 @@ def _track_notes(annotations: pd.DataFrame | None, well: str, date) -> list[dict
 
 
 def planshet_chart(well: str, intervals: pd.DataFrame, packs: pd.DataFrame | None, geo: pd.DataFrame | None,
-                   labels: list[str], axis: str = 'md', perf_mode: str = 'abs', annotations: pd.DataFrame | None = None) -> Chart | None:
+                   labels: list[str], axis: str = 'md', perf_mode: str = 'abs', annotations: pd.DataFrame | None = None,
+                   show_gvk: bool = True, show_kg_labels: bool = False) -> Chart | None:
     """Планшет ГИС скважины по выбранным сезонам; None — по скважине нет замеров с интервалами."""
     cut = seasons_of.seasoned(intervals, keep=True)
     cut = cut[cut['season'].isin(labels)]
@@ -204,5 +205,5 @@ def planshet_chart(well: str, intervals: pd.DataFrame, packs: pd.DataFrame | Non
     pad = max((low - top) * .05, 2.0)
     chart = Chart(f'gis-planshet-{well}', f'Скважина №{well}: планшет ГИС', Axis('Кг', 'д.ед.'), Axis('Глубина', 'м', inverse=True))
     chart.figure = Figure('planshet', {'well': well, 'top': round(top - pad, 1), 'bottom': round(low + pad, 1), 'cutoff': KG_CUTOFF,
-                                         'tracks': tracks, 'perf': perf, 'perf_note': perf_note, 'alt': alt, 'axis': 'abs' if axis == 'abs' and alt is not None else 'md'})
+                                         'tracks': tracks, 'perf': perf, 'perf_note': perf_note, 'show_gvk': show_gvk, 'show_kg_labels': show_kg_labels, 'alt': alt, 'axis': 'abs' if axis == 'abs' and alt is not None else 'md'})
     return chart

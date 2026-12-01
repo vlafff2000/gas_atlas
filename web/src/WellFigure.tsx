@@ -193,7 +193,10 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
   const AXIS = 50, PERF = 24, TW = 170, PAD = 12, HEAD = 56, H = 520
   const packs = [...new Set(d.tracks.flatMap(t => t.bars.map(b => b.pack)))]
   const color = (p: string) => PACK_COLORS[Math.max(packs.indexOf(p), 0) % PACK_COLORS.length]
-  const zoom = useDepthView([d.top, d.bottom], { vbH: HEAD + H + 12, y0: HEAD, h: H })
+  const footRows = Math.max(0, ...d.tracks.map(t => t.packs.filter(m => m.h_eff !== null).length +
+    (t.notes ?? []).filter(n => n.top === null || n.bottom === null).length))
+  const height = HEAD + H + Math.max(18, 30 + footRows * 13)
+  const zoom = useDepthView([d.top, d.bottom], { vbH: height, y0: HEAD, h: H })
   const clip = useId()
   const [v0, v1] = zoom.view
   const y = (m: number) => HEAD + (m - v0) / (v1 - v0) * H
@@ -207,14 +210,14 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
   const W = AXIS + PERF + 8 + d.tracks.length * (TW + PAD) + 150
   const gx = (ti: number) => AXIS + PERF + 8 + ti * (TW + PAD)
   return (
-    <svg ref={zoom.ref} className="well-planshet zoomable" viewBox={`0 0 ${W} ${HEAD + H + 12}`} role="img" aria-label="Планшет ГИС по глубине">
+    <svg ref={zoom.ref} className="well-planshet zoomable" viewBox={`0 0 ${W} ${height}`} role="img" aria-label="Планшет ГИС по глубине">
       <defs>
         <pattern id="pl-perf" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="6" height="6" fill="#fecdd3" /><line x1="0" y1="0" x2="0" y2="6" stroke="#e11d48" strokeWidth="2" />
         </pattern>
       </defs>
       <clipPath id={clip}><rect x="0" y={HEAD} width={W} height={H} /></clipPath>
-      <rect x="0" y="0" width={W} height={HEAD + H + 12} rx="8" className="schematic-bg" />
+      <rect x="0" y="0" width={W} height={height} rx="8" className="schematic-bg" />
       <text x={AXIS - 9} y={HEAD - 8} className="schematic-tick-text" textAnchor="end">{abs ? 'а.о.' : 'MD'}</text>
       {ticks.map(t => (
         <g key={t}><line x1={AXIS - 6} x2={AXIS} y1={y(toM(t))} y2={y(toM(t))} className="schematic-tick" />
@@ -236,11 +239,22 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
             <line x1={kx(d.cutoff)} x2={kx(d.cutoff)} y1={HEAD} y2={HEAD + H} className="planshet-cutoff" />
             {[0, 0.5, 1].map(v => <text key={v} x={kx(v)} y={HEAD + H + 10} className="schematic-tick-text" textAnchor="middle" style={{ fontSize: 13 }}>{v}</text>)}
             <g clipPath={`url(#${clip})`}>
-            {t.bars.map((b, i) => (
-              <rect key={i} x={x0} y={y(b.top)} width={Math.max(((b.kg ?? 0) * TW), 1)} height={Math.max(y(b.bottom) - y(b.top) - 1, 1)}
-                    fill={b.gas ? color(b.pack) : GRAY} opacity={b.kg === null ? .25 : .9}>
-                <title>{`${b.pack}: ${ru(b.top)}–${ru(b.bottom)} м, Кг ${b.kg === null ? 'нет' : ru(b.kg, 2)}${b.gas ? '' : ' (не выше порога)'}`}</title></rect>))}
-            {t.packs.map((m, i) => m.gvk === null ? null : (
+            {t.bars.map((b, i) => {
+              const width = Math.max(Math.min(Math.max(b.kg ?? 0, 0), 1) * TW, 1)
+              const height = Math.max(y(b.bottom) - y(b.top) - 1, 1)
+              const text = b.kg === null ? '' : `${ru(b.kg * 100, 1)}%`
+              const size = Math.min(12, height - 2, (TW - 12) / (text.length * .7))
+              return <g key={i}>
+                <rect x={x0} y={y(b.top)} width={width} height={height}
+                      fill={b.gas ? color(b.pack) : GRAY} opacity={b.kg === null ? .25 : .9}>
+                  <title>{`${b.pack}: ${ru(b.top)}–${ru(b.bottom)} м, Кг ${text || 'нет'}${b.gas ? '' : ' (не выше порога)'}`}</title>
+                </rect>
+                {d.show_kg_labels && text && size >= 7 && <text x={x0 + TW / 2} y={y(b.top) + height / 2}
+                  textAnchor="middle" dominantBaseline="central" fontSize={size} fontWeight="700"
+                  fill="#111" stroke="#fff" strokeWidth="2" paintOrder="stroke" pointerEvents="none">{text}</text>}
+              </g>
+            })}
+            {d.show_gvk !== false && t.packs.map((m, i) => m.gvk === null ? null : (
               <g key={i}>
                 <line x1={x0} x2={x0 + TW} y1={y(m.gvk)} y2={y(m.gvk)} stroke={GVK_COLOR} strokeWidth="2.4" strokeDasharray="6 3" />
                 <text x={x0 + TW - 3} y={y(m.gvk) - 3} textAnchor="end" className="planshet-gvk" stroke="#fff" strokeWidth="3" paintOrder="stroke">
