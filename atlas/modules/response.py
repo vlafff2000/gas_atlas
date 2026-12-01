@@ -15,8 +15,8 @@ import pandas as pd
 
 from atlas.engine.core import exclusions
 from atlas.engine.core.config import ordered
-from atlas.engine.modules.response import (EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, RESPONSE_FIELDS, chart_fields,
-                                           has_chart, has_values)
+from atlas.engine.modules.response import (EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, WELLHEAD_COLOR, WELLHEAD_LABEL, RESPONSE_FIELDS, chart_fields,
+                                           has_chart, has_values, display_values)
 from atlas.engine.modules.charts import RESPONSE_PRESSURE_LABELS, separated_ranges, tight_axis, well_colors, well_title
 
 from ..contract import (Axis, Chart, Column, Data, Module, ModuleSpec, Note, Option, Param, Result, Series, Source,
@@ -128,16 +128,12 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
     wells = ordered(part.well)
     pressure_enabled = bool(set(part.horizon).intersection(pressure_horizons)) if not part.empty else False
     fields = chart_fields(part, metric)
-    excess = 'p_excess' in fields
-    dual = (has_values(part, 'level') if excess else metric == 'combined' and pressure_enabled)
-    pressure_axis = excess or metric == 'pressure' or dual
-    y = PRESSURE_AXIS if pressure_axis else LEVEL_AXIS
-    if excess:
-        label = 'Давление' if metric != 'level' and (pressure_enabled or (gis is not None and not gis.empty)) else EXCESS_AXIS_LABEL
-        y = Axis(label, UNITS['pressure'])
-    y = Axis(y.label, y.unit, inverse=not pressure_axis)
-    chart = Chart(chart_id, title, Axis('Дата', scale='time'), y,
-                  y2=Axis(LEVEL_AXIS.label, LEVEL_AXIS.unit, inverse=True) if dual else None)
+    surface = any(field in fields and has_values(part, field) for field in ('p_excess', 'p_wellhead'))
+    pressure_axis = metric in ('pressure', 'combined') and pressure_enabled
+    dual = pressure_axis and any(has_values(part, field) for field in ('level', 'p_excess', 'p_wellhead'))
+    surface_axis = Axis(EXCESS_AXIS_LABEL if surface else LEVEL_AXIS.label, '' if surface else LEVEL_AXIS.unit, inverse=True)
+    y = PRESSURE_AXIS if pressure_axis else surface_axis
+    chart = Chart(chart_id, title, Axis('Дата', scale='time'), y, y2=surface_axis if dual else None)
     if part.empty:
         return chart
     legends = set()
@@ -147,28 +143,31 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
         for field in fields:
             if field not in g or not g[field].notna().any():
                 continue
-            data = g.sort_values('date')
+            data = g.sort_values('date').copy()
+            data[field] = display_values(data, field, manometer)
+            if not data[field].notna().any():
+                continue
             ids = (data['_point_id'].map(lambda v: exclusions.point_id('response', v, field)).tolist()
                    if '_point_id' in data else None)
             pressure_label = RESPONSE_PRESSURE_LABELS['manometer' if w in manometer else 'recalculated'] if field == 'pressure' else ''
-            label = EXCESS_LABEL if field == 'p_excess' else pressure_label or LEVEL_AXIS.label
+            label = {'p_excess': EXCESS_LABEL, 'p_wellhead': WELLHEAD_LABEL}.get(field, pressure_label or LEVEL_AXIS.label)
             suffix = label.lower()
             color = ((LEVEL_COLOR if field == 'level' else MANOMETER_COLOR if w in manometer else RECALC_COLOR)
                      if semantic else palette[w])
             name = label if by_well and len(wells) == 1 else f'№ {w}'
-            if field == 'p_excess':
-                color = EXCESS_COLOR
-                name = EXCESS_LABEL if len(wells) == 1 else f'{EXCESS_LABEL} · № {w}'
-            legend_key = (h, w, field) if by_well else (w, field) if field == 'p_excess' else w
+            if field in ('p_excess', 'p_wellhead'):
+                color = EXCESS_COLOR if field == 'p_excess' else WELLHEAD_COLOR
+                name = label if len(wells) == 1 else f'{label} · № {w}'
+            legend_key = (h, w, field) if by_well else (w, field) if field in ('p_excess', 'p_wellhead') else w
             x, yv, ids, labels = with_gaps(data.date, data[field], ids, [f'{h} · скв. {w} · {suffix}'] * len(data), gap_days)
             chart.series.append(Series(
                 name, x, yv, 'line', group=name, color=color,
-                dash='solid', width=2.0, markers=True, symbol={'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square'}[field],
+                dash='solid', width=2.0, markers=True, symbol={'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square', 'p_wellhead': 'triangle'}[field],
                 hollow=field == 'level' and semantic, legend=legend_key not in legends,
-                axis='y2' if dual and field == 'level' else 'y',
-                labels=labels, ids=ids, dataset=RESPONSE, format_label=label if field == 'p_excess' else pressure_label))
+                axis='y2' if dual and field != 'pressure' else 'y',
+                labels=labels, ids=ids, dataset=RESPONSE, format_label=label if field in ('p_excess', 'p_wellhead') else pressure_label))
             legends.add(legend_key)
-    gis_on = gis is not None and not gis.empty and (metric == 'pressure' or (metric == 'combined' and (dual or excess)))
+    gis_on = gis is not None and not gis.empty and (metric == 'pressure' or (metric == 'combined' and (dual or surface)))
     if gis_on:
         add_gis_series(chart, gis, wells, gis_depth, gap_days, by_well)
     if pressure_enabled and metric in ('pressure', 'combined') and object_pressure is not None \
@@ -187,7 +186,7 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
             (p0, p1), (top, bottom) = apart
             chart.y.minimum, chart.y.maximum = p0, p1
             chart.y2.minimum, chart.y2.maximum = top, bottom
-    elif excess or metric in ('pressure', 'level'):      # одна шкала: круглые границы по данным (давление — шаги 1, 2, 5; не от нуля)
+    elif surface or metric in ('pressure', 'level'):      # одна шкала: круглые границы по данным (давление — шаги 1, 2, 5; не от нуля)
         values = [v for s in chart.series for v in s.y]
         bounds = tight_axis(values, lower=0) if pressure_axis else tight_axis(values, lower=None, mults=(1, 2, 2.5, 4, 5))
         if bounds:
@@ -265,7 +264,7 @@ def measurements_table(f: pd.DataFrame) -> Table:
     """«Выбранные замеры · CSV» из 5.8: действующие значения (исключённые — пусто)."""
     d = exclusions.public_table(f).reset_index(drop=True)
     columns = [Column('well', 'Скважина'), Column('date', 'Дата', kind='date'), Column('horizon', 'Горизонт')]
-    for key, label, unit in (('level', 'Уровень жидкости', 'м'), ('pressure', 'Рпл привед.', UNITS['pressure']), ('p_excess', EXCESS_LABEL, UNITS['pressure'])):
+    for key, label, unit in (('level', 'Уровень жидкости', 'м'), ('pressure', 'Рпл привед.', UNITS['pressure']), ('p_excess', EXCESS_LABEL, UNITS['pressure']), ('p_wellhead', WELLHEAD_LABEL, UNITS['pressure'])):
         if key in d:
             columns.append(Column(key, label, unit, 2, 'number'))
     for key, label in (('group', 'Группа'), ('subgroup', 'Подгруппа'), ('file', 'Файл'), ('sheet', 'Лист'),
@@ -297,7 +296,8 @@ def point_table(original: pd.DataFrame, field: str, excluded: Mapping[str, dict]
                        _reason=ids.map(lambda i: (excluded.get(i) or {}).get('reason', ''))).reset_index(drop=True)
     word, label = {'level': ('уровень жидкости', 'Уровень'),
                    'pressure': ('приведенное давление', 'Рпл привед.'),
-                   'p_excess': ('избыточное устьевое давление', EXCESS_LABEL)}[field]
+                   'p_excess': ('избыточное устьевое давление', EXCESS_LABEL),
+                   'p_wellhead': ('устьевое давление', WELLHEAD_LABEL)}[field]
     columns = [Column('well', 'Скважина'), Column('date', 'Дата', kind='date'), Column('horizon', 'Горизонт'),
                Column(field, label,
                       'м' if field == 'level' else UNITS['pressure'], 2, 'number')]

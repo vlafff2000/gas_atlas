@@ -16,8 +16,10 @@ def statistics(df):
 
 EXCESS_LABEL = 'Ризб'
 EXCESS_COLOR = '#828600'
-EXCESS_AXIS_LABEL = 'Избыточное устьевое давление'
-RESPONSE_FIELDS = ('level', 'pressure', 'p_excess')
+EXCESS_AXIS_LABEL = 'Уровень жидкости, м / Ризб и Руст, кгс/см²'
+WELLHEAD_LABEL = 'Руст'
+WELLHEAD_COLOR = '#E85D04'
+RESPONSE_FIELDS = ('level', 'pressure', 'p_excess', 'p_wellhead')
 
 
 def has_values(frame, field):
@@ -26,8 +28,8 @@ def has_values(frame, field):
 
 def chart_fields(frame, metric):
     """Ризб показывается вместе с уровнем во всех режимах, где есть такие замеры."""
-    if has_values(frame, 'p_excess'):
-        return ('level', 'p_excess') if metric == 'level' else RESPONSE_FIELDS
+    if has_values(frame, 'p_excess') or has_values(frame, 'p_wellhead'):
+        return ('level', 'p_excess', 'p_wellhead') if metric == 'level' else RESPONSE_FIELDS
     return ('level', 'pressure') if metric == 'combined' else (metric,)
 
 
@@ -40,19 +42,20 @@ def has_chart(frame, metric, view):
 
 def with_survey(frame, survey):
     """Дополнить ряд реагирования полевыми замерами, сохраняя исходные уровни и Рпл."""
-    if survey is None or survey.empty or not any(field in survey for field in ('level', 'p_excess')):
+    if survey is None or survey.empty or not any(field in survey for field in ('level', 'p_excess', 'p_wellhead')):
         return frame
 
     from atlas.engine.core import exclusions
     from atlas.engine.core.loader import numeric
 
     keys = ['well', 'date', 'horizon']
-    source = survey.reindex(columns=[*keys, 'level', 'p_excess']).copy()
+    source = survey.reindex(columns=[*keys, 'level', 'p_excess', 'p_wellhead']).copy()
     source['well'] = source.well.astype(str)
     source['horizon'] = source.horizon.fillna('').astype(str).str.strip()
     source['level'] = numeric(source.level, level=True)
     source['p_excess'] = numeric(source.p_excess).where(lambda p: p.ge(0))
-    source = source.loc[source[['level', 'p_excess']].notna().any(axis=1)]
+    source['p_wellhead'] = numeric(source.p_wellhead).where(lambda p: p.ge(0))
+    source = source.loc[source[['level', 'p_excess', 'p_wellhead']].notna().any(axis=1)]
     if source.empty:
         return frame
 
@@ -72,12 +75,23 @@ def with_survey(frame, survey):
     index = pd.MultiIndex.from_frame(current[keys])
     aligned = values.reindex(index)
     merged = current.copy()
-    for field in ('level', 'p_excess'):
+    for field in ('level', 'p_excess', 'p_wellhead'):
         prior = merged[field] if field in merged else pd.Series(np.nan, index=merged.index)
-        if field == 'p_excess':
+        if field in ('p_excess', 'p_wellhead'):
             prior = numeric(prior).where(lambda p: p.ge(0))
         merged[field] = prior.fillna(pd.Series(aligned[field].to_numpy(), index=merged.index))
     new = values.loc[~values.index.isin(index)].reset_index()
     if not new.empty:
         merged = pd.concat([merged, exclusions.identify(new, 'response')], ignore_index=True)
     return merged
+
+
+def display_values(group, field, manometer):
+    """Совпадающий Ризб манометрной скважины считается дублем устьевого давления."""
+    values = group[field]
+    if field == 'p_excess' and str(group.well.iloc[0]) in manometer and 'p_wellhead' in group:
+        head = pd.to_numeric(group.p_wellhead, errors='coerce')
+        excess = pd.to_numeric(values, errors='coerce')
+        duplicate = head.notna() & excess.notna() & np.isclose(head, excess, rtol=1e-8, atol=1e-8)
+        return values.mask(duplicate)
+    return values

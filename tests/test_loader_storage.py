@@ -168,3 +168,12 @@ def test_response_import_preserves_excess_as_independent_pressure(tmp_path):
     assert d.p_excess.iloc[1] == pytest.approx(5.098581, rel=1e-5)
     assert d.pressure.iloc[2] == 75 and pd.isna(d.p_excess.iloc[2])
     assert pd.isna(d.pressure.iloc[1])
+
+
+def test_response_import_preserves_wellhead_pressure(tmp_path):
+    p = put(tmp_path, 'Скважина;Дата;Горизонт;Руст;Рпл привед\n'
+                      '447;11.01.2025;Окский;4,5;80\n'
+                      '447;12.01.2025;Окский;0;\n')
+    d = load_file(p).frames['response']
+    assert d.p_wellhead.tolist() == [4.5, 0]
+    assert d.pressure.iloc[0] == 80 and pd.isna(d.pressure.iloc[1])

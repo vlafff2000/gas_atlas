@@ -4,7 +4,7 @@ import plotly.graph_objects as go
 import colorsys
 from atlas.engine.core.config import COLORS, ordered
 from atlas.engine.core.exclusions import point_id
-from .response import EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, chart_fields, has_values
+from .response import EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, WELLHEAD_COLOR, WELLHEAD_LABEL, chart_fields, has_values, display_values
 from .production import curve_data, averages, period_colors
 from .gdi import KEYS, analyze_study, prepare, free_flow
 from atlas.engine.core.performance import cached_chart
@@ -299,20 +299,13 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
     reference = None
     if pressure_enabled and metric in ('pressure', 'combined') and object_pressure is not None and not object_pressure.empty:
         reference = object_pressure if data_limits else object_pressure[object_pressure.date.between(df.date.min(), df.date.max())]
-    dual=metric=='combined' and pressure_enabled
-    pressure_axis = metric == 'pressure' or dual
-    if data_limits and metric == 'combined':
-        pressure_axis = pressure_enabled and (df.pressure.notna().any() or reference is not None and not reference.empty)
-        dual = pressure_axis and df.level.notna().any()
     metrics = chart_fields(df, metric)
-    excess = 'p_excess' in metrics
+    surface = any(field in metrics and has_values(df, field) for field in ('p_excess', 'p_wellhead'))
+    pressure_axis = metric in ('pressure', 'combined') and pressure_enabled
+    dual = pressure_axis and any(has_values(df, field) for field in ('level', 'p_excess', 'p_wellhead'))
     pressure_title = 'Пластовое давление, кгс/см²'
-    if excess:
-        pressure_axis = True
-        dual = has_values(df, 'level')
-        pressure_label = 'Давление' if metric != 'level' and pressure_enabled else EXCESS_AXIS_LABEL
-        pressure_title = f'{pressure_label}, кгс/см²'
-    fig=base(title or well_title(wells),'Дата',pressure_title if pressure_axis else 'Уровень жидкости, м')
+    surface_title = EXCESS_AXIS_LABEL if surface else 'Уровень жидкости, м'
+    fig=base(title or well_title(wells),'Дата',pressure_title if pressure_axis else surface_title)
     fig.update_layout(meta={'module':'response','wells':wells,'horizons':ordered(df.horizon) if 'horizon' in df else [],'metric':metric})
     fig.update_xaxes(type='date')
     if df.empty:return fig
@@ -322,7 +315,9 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
         semantic=by_well and h in pressure_horizons
         for field in metrics:
             if field not in g or not g[field].notna().any():continue
-            data=g.sort_values('date')
+            data=g.sort_values('date').copy()
+            data[field] = display_values(data, field, manometer)
+            if not data[field].notna().any(): continue
             if interactive:data=decimate(data,field)
             ids=data['_point_id'].map(lambda value:point_id('response',value,field)) if '_point_id' in data else pd.Series('',index=data.index)
             if data_limits:
@@ -331,28 +326,28 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
             unit='м' if field=='level' else 'кгс/см²'
             source = 'manometer' if w in manometer else 'recalculated'
             series_label = 'Уровень жидкости' if field == 'level' else RESPONSE_PRESSURE_LABELS[source]
-            if field == 'p_excess':
-                series_label = EXCESS_LABEL
+            if field in ('p_excess', 'p_wellhead'):
+                series_label = EXCESS_LABEL if field == 'p_excess' else WELLHEAD_LABEL
             suffix = series_label.lower()
             color=('#32BDA4' if field=='level' else '#8B5CF6' if w in manometer else '#2563EB') if semantic else palette[w]
             series_name = series_label if by_well and len(wells) == 1 else f'№ {w}'
             legend_key = (h, w, field) if by_well else w
-            if field == 'p_excess':
-                color = EXCESS_COLOR
-                series_name = EXCESS_LABEL if len(wells) == 1 else f'{EXCESS_LABEL} · № {w}'
+            if field in ('p_excess', 'p_wellhead'):
+                color = EXCESS_COLOR if field == 'p_excess' else WELLHEAD_COLOR
+                series_name = series_label if len(wells) == 1 else f'{series_label} · № {w}'
                 legend_key = (h, w, field) if by_well else (w, field)
-            marker={'size':6,'symbol':{'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square'}[field],'color':color}
+            marker={'size':6,'symbol':{'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square', 'p_wellhead': 'triangle-up'}[field],'color':color}
             if field=='level' and semantic:marker.update(color='white',line={'color':color,'width':1.8})
             x, y = data.date, data[field]
-            if field == 'p_excess':
+            if field in ('p_excess', 'p_wellhead'):
                 from atlas.modules.response import GAP_DAYS, with_gaps
                 x, y, ids, _ = with_gaps(x, y, ids.tolist(), [''] * len(data), GAP_DAYS)
             fig.add_trace(go.Scatter(x=x,y=y,mode='lines+markers',
                 name=series_name,
-                legendgroup=('well_'+str(w)+'_'+field+'_'+h if by_well else 'well_'+str(w)+('_p_excess' if field == 'p_excess' else '')),
+                legendgroup=('well_'+str(w)+'_'+field+'_'+h if by_well else 'well_'+str(w)+('_' + field if field in ('p_excess', 'p_wellhead') else '')),
                 showlegend=legend_key not in legends,
                 line={'color':color,'width':2,'dash':'solid'},marker=marker,
-                yaxis='y2' if dual and field=='level' else 'y',connectgaps=False,
+                yaxis='y2' if dual and field!='pressure' else 'y',connectgaps=False,
                 customdata=np.column_stack([ids]),meta={'module':'response','metric':field,'selectable':True,
                                                            'response_format_label':series_label},
                 hovertemplate=f'{h} · скв. {w} · {suffix}<br>Дата: %{{x|%d.%m.%Y}}<br>Значение: %{{y:.2f}} {unit}<extra></extra>'))
@@ -373,7 +368,7 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
     if not pressure_axis:fig.update_layout(yaxis={'autorange':'reversed'})
     if dual:
         fig.update_layout(yaxis={'autorange':True,'title':pressure_title},
-            yaxis2={'title':'Уровень жидкости, м','overlaying':'y','side':'right','showgrid':False,'autorange':'reversed'},margin={'r':85})
+            yaxis2={'title':surface_title,'overlaying':'y','side':'right','showgrid':False,'autorange':'reversed'},margin={'r':85})
         apart=separated_ranges([v for t in fig.data if t.yaxis!='y2' for v in np.asarray(t.y,dtype=float)],
                                [v for t in fig.data if t.yaxis=='y2' for v in np.asarray(t.y,dtype=float)],level_band)
         if apart:
