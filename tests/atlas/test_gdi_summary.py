@@ -146,6 +146,40 @@ def test_program_vs_fact():
     assert any('Программа ГДИ не загружена' in n.text for n in empty.notes)
 
 
+def test_program_is_matched_to_injection_year_and_not_other_seasons():
+    from atlas.modules.gdi_summary import program_groups, program_table, CAT_OFF_PROGRAM
+    rows = pd.DataFrame([
+        {'well': w, 'date': pd.Timestamp('2026-09-10'), 'season': '2026', 'reliable': True, 'q_ref': 50.}
+        for w in ('500', '504', '506', '999')])
+    program = pd.DataFrame([
+        {'well': w, 'group': 'ГСП-1', 'season': season, 'stage': 'I этап', 'reason': reason,
+         'reason_kind': kind, 'krs_injection': kind == 'krs_plan'}
+        for w in ('500', '504', '506')
+        for season, kind, reason in [('2025-2026', 'filter', 'старый фильтр'), ('2026-2027', 'krs_plan', 'ремонт 2026')]])
+    for source in (program, program.iloc[::-1]):
+        groups = program_groups(source, ['2026'])
+        table = season_table(rows, ['2026'], 5.0, 5.0, repairs(None, None), {}, groups).set_index('well')
+        for w in ('500', '504', '506'):
+            assert table.loc[w, 'category'] == 'КР в сезоне закачки'
+            assert '2026-2027' in table.loc[w, 'reason'] and '2025-2026' not in table.loc[w, 'reason']
+        assert table.loc['999', 'category'] == CAT_OFF_PROGRAM
+        coverage = program_table(rows, source, ['2026'])
+        assert set(coverage.season) == {'2026-2027'} and len(coverage) == 3
+    assert program_groups(program, ['2027']) == {}
+    assert program_table(rows, program, ['2027']).empty
+    previous = rows.assign(date=pd.Timestamp('2025-09-10'), season='сезон закачки 2025')
+    groups = program_groups(program, ['сезон закачки 2025'])
+    table = season_table(previous, ['сезон закачки 2025'], 5.0, 5.0, repairs(None, None), {}, groups).set_index('well')
+    for w in ('500', '504', '506'):
+        assert table.loc[w, 'category'] == 'После КР: замена фильтра'
+        assert '2025-2026' in table.loc[w, 'reason'] and '2026-2027' not in table.loc[w, 'reason']
+    # Выбор нескольких лет использует программу конкретной строки, а не первую запись скважины.
+    combined = pd.concat([previous.iloc[:1], rows.iloc[:1]], ignore_index=True)
+    groups = program_groups(program, ['сезон закачки 2025', '2026'])
+    latest = season_table(combined, ['сезон закачки 2025', '2026'], 5.0, 5.0, repairs(None, None), {}, groups)
+    assert latest.iloc[0]['category'] == 'КР в сезоне закачки' and '2026-2027' in latest.iloc[0]['reason']
+
+
 def test_groups_from_program_and_no_krs_reason():
     from atlas.modules.gdi_summary import CAT_OFF_PROGRAM, CAT_NO_REPAIR, program_groups
     g, works = frames()
