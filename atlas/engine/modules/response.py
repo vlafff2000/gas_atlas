@@ -1,3 +1,4 @@
+import numpy as np
 import pandas as pd
 from atlas.engine.core.config import COLORS, ordered
 
@@ -11,3 +12,72 @@ def statistics(df):
     if df.empty: return pd.DataFrame()
     return df.groupby('horizon',sort=True).agg(Скважин=('well','nunique'),Замеров=('level','count'),
         Начало=('date','min'),Окончание=('date','max'),Минимум_м=('level','min'),Максимум_м=('level','max')).reset_index().rename(columns={'horizon':'Горизонт'})
+
+
+EXCESS_LABEL = 'Ризб'
+EXCESS_COLOR = '#828600'
+EXCESS_AXIS_LABEL = 'Избыточное устьевое давление'
+RESPONSE_FIELDS = ('level', 'pressure', 'p_excess')
+
+
+def has_values(frame, field):
+    return field in frame and frame[field].notna().any()
+
+
+def chart_fields(frame, metric):
+    """Ризб показывается вместе с уровнем во всех режимах, где есть такие замеры."""
+    if has_values(frame, 'p_excess'):
+        return ('level', 'p_excess') if metric == 'level' else RESPONSE_FIELDS
+    return ('level', 'pressure') if metric == 'combined' else (metric,)
+
+
+def has_chart(frame, metric, view):
+    # В раздельном виде пара «уровень + Ризб» уже есть на графике уровня.
+    if view == 'separate' and metric == 'pressure':
+        return has_values(frame, 'pressure')
+    return any(has_values(frame, field) for field in chart_fields(frame, metric))
+
+
+def with_survey(frame, survey):
+    """Дополнить ряд реагирования полевыми замерами, сохраняя исходные уровни и Рпл."""
+    if survey is None or survey.empty or not any(field in survey for field in ('level', 'p_excess')):
+        return frame
+
+    from atlas.engine.core import exclusions
+    from atlas.engine.core.loader import numeric
+
+    keys = ['well', 'date', 'horizon']
+    source = survey.reindex(columns=[*keys, 'level', 'p_excess']).copy()
+    source['well'] = source.well.astype(str)
+    source['horizon'] = source.horizon.fillna('').astype(str).str.strip()
+    source['level'] = numeric(source.level, level=True)
+    source['p_excess'] = numeric(source.p_excess).where(lambda p: p.ge(0))
+    source = source.loc[source[['level', 'p_excess']].notna().any(axis=1)]
+    if source.empty:
+        return frame
+
+    current = frame if frame is not None and not frame.empty else None
+    if current is not None and source.horizon.eq('').any():
+        known = current[['well', 'horizon']].drop_duplicates()
+        unique = known.loc[~known.well.duplicated(keep=False)].set_index('well').horizon
+        source['horizon'] = source.horizon.mask(source.horizon.eq(''), source.well.map(unique))
+    source = source.dropna(subset=['horizon'])
+    source = source.loc[source.horizon.ne('')].drop_duplicates(keys, keep='last')
+    if source.empty:
+        return frame
+    if current is None:
+        return exclusions.identify(source.assign(pressure=np.nan), 'response')
+
+    values = source.set_index(keys)
+    index = pd.MultiIndex.from_frame(current[keys])
+    aligned = values.reindex(index)
+    merged = current.copy()
+    for field in ('level', 'p_excess'):
+        prior = merged[field] if field in merged else pd.Series(np.nan, index=merged.index)
+        if field == 'p_excess':
+            prior = numeric(prior).where(lambda p: p.ge(0))
+        merged[field] = prior.fillna(pd.Series(aligned[field].to_numpy(), index=merged.index))
+    new = values.loc[~values.index.isin(index)].reset_index()
+    if not new.empty:
+        merged = pd.concat([merged, exclusions.identify(new, 'response')], ignore_index=True)
+    return merged

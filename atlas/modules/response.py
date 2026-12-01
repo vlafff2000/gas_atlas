@@ -15,6 +15,8 @@ import pandas as pd
 
 from atlas.engine.core import exclusions
 from atlas.engine.core.config import ordered
+from atlas.engine.modules.response import (EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, RESPONSE_FIELDS, chart_fields,
+                                           has_chart, has_values)
 from atlas.engine.modules.charts import RESPONSE_PRESSURE_LABELS, separated_ranges, tight_axis, well_colors, well_title
 
 from ..contract import (Axis, Chart, Column, Data, Module, ModuleSpec, Note, Option, Param, Result, Series, Source,
@@ -31,7 +33,7 @@ SECTION_DATA, SECTION_VIEW = 'Выбор данных', 'Вид'
 POINT_TABLE_LIMIT = 20000
 
 VIEWS = (Option('separate', 'Уровень и давление отдельно'), Option('combined', 'Уровень + давление (две шкалы Y)'),
-         Option('level', 'Только уровень'), Option('pressure', 'Только давление'))
+         Option('level', 'Уровень и Ризб'), Option('pressure', 'Давление (с уровнем при наличии Ризб)'))
 SPLITS = (Option('horizon', 'Отдельно по горизонтам'), Option('all', 'Все выбранные на одной диаграмме'),
           Option('well', 'Отдельно по скважинам'))
 METRIC_WORDS = {'level': 'уровень', 'pressure': 'давление', 'combined': 'уровень и давление'}
@@ -43,9 +45,9 @@ LEVEL_AXIS = Axis('Уровень жидкости', 'м')
 PRESSURE_AXIS = Axis('Пластовое давление', UNITS['pressure'])
 
 VIEW_NOTE = ('При совмещении давление — слева, уровень — справа с обратной шкалой. В графиках по скважине: '
-             'объект — красный, уровень — мятный, ГДМ — фиолетовый, пересчет — синий.')
+             'объект — красный, уровень — мятный, ГДМ — фиолетовый, пересчет — синий. Ризб — оливковый.')
 FILTER_NOTE = ('Отметьте «Исключить» и примените изменения. Исходные значения сохраняются; снятый флажок восстанавливает '
-               'точку. Уровень и давление одного замера исключаются раздельно.')
+               'точку.')
 
 
 def well_order(df: pd.DataFrame, horizons: list[str]) -> list[str]:
@@ -125,15 +127,20 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
     """Перенос ``charts.response_chart``: те же серии, цвета, маркеры и оси; точки — все (прореживает только выдача на экран)."""
     wells = ordered(part.well)
     pressure_enabled = bool(set(part.horizon).intersection(pressure_horizons)) if not part.empty else False
-    dual = metric == 'combined' and pressure_enabled
-    y = PRESSURE_AXIS if metric == 'pressure' or dual else LEVEL_AXIS
-    y = Axis(y.label, y.unit, inverse=metric == 'level' or (metric == 'combined' and not dual))
+    fields = chart_fields(part, metric)
+    excess = 'p_excess' in fields
+    dual = (has_values(part, 'level') if excess else metric == 'combined' and pressure_enabled)
+    pressure_axis = excess or metric == 'pressure' or dual
+    y = PRESSURE_AXIS if pressure_axis else LEVEL_AXIS
+    if excess:
+        label = 'Давление' if metric != 'level' and (pressure_enabled or (gis is not None and not gis.empty)) else EXCESS_AXIS_LABEL
+        y = Axis(label, UNITS['pressure'])
+    y = Axis(y.label, y.unit, inverse=not pressure_axis)
     chart = Chart(chart_id, title, Axis('Дата', scale='time'), y,
                   y2=Axis(LEVEL_AXIS.label, LEVEL_AXIS.unit, inverse=True) if dual else None)
     if part.empty:
         return chart
     legends = set()
-    fields = ['level', 'pressure'] if metric == 'combined' else [metric]
     for (h, w), g in part.groupby(['horizon', 'well'], sort=True):
         w = str(w)
         semantic = by_well and h in pressure_horizons
@@ -144,21 +151,24 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
             ids = (data['_point_id'].map(lambda v: exclusions.point_id('response', v, field)).tolist()
                    if '_point_id' in data else None)
             pressure_label = RESPONSE_PRESSURE_LABELS['manometer' if w in manometer else 'recalculated'] if field == 'pressure' else ''
-            label = pressure_label or LEVEL_AXIS.label
+            label = EXCESS_LABEL if field == 'p_excess' else pressure_label or LEVEL_AXIS.label
             suffix = label.lower()
             color = ((LEVEL_COLOR if field == 'level' else MANOMETER_COLOR if w in manometer else RECALC_COLOR)
                      if semantic else palette[w])
             name = label if by_well and len(wells) == 1 else f'№ {w}'
-            legend_key = (h, w, field) if by_well else w
+            if field == 'p_excess':
+                color = EXCESS_COLOR
+                name = EXCESS_LABEL if len(wells) == 1 else f'{EXCESS_LABEL} · № {w}'
+            legend_key = (h, w, field) if by_well else (w, field) if field == 'p_excess' else w
             x, yv, ids, labels = with_gaps(data.date, data[field], ids, [f'{h} · скв. {w} · {suffix}'] * len(data), gap_days)
             chart.series.append(Series(
                 name, x, yv, 'line', group=name, color=color,
-                dash='solid', width=2.0, markers=True, symbol='circle' if field == 'level' else 'diamond',
+                dash='solid', width=2.0, markers=True, symbol={'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square'}[field],
                 hollow=field == 'level' and semantic, legend=legend_key not in legends,
                 axis='y2' if dual and field == 'level' else 'y',
-                labels=labels, ids=ids, dataset=RESPONSE, format_label=pressure_label))
+                labels=labels, ids=ids, dataset=RESPONSE, format_label=label if field == 'p_excess' else pressure_label))
             legends.add(legend_key)
-    gis_on = gis is not None and not gis.empty and (metric == 'pressure' or dual)
+    gis_on = gis is not None and not gis.empty and (metric == 'pressure' or (metric == 'combined' and (dual or excess)))
     if gis_on:
         add_gis_series(chart, gis, wells, gis_depth, gap_days, by_well)
     if pressure_enabled and metric in ('pressure', 'combined') and object_pressure is not None \
@@ -177,9 +187,9 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
             (p0, p1), (top, bottom) = apart
             chart.y.minimum, chart.y.maximum = p0, p1
             chart.y2.minimum, chart.y2.maximum = top, bottom
-    elif metric in ('pressure', 'level'):      # одна шкала: круглые границы по данным (давление — шаги 1, 2, 5; не от нуля)
+    elif excess or metric in ('pressure', 'level'):      # одна шкала: круглые границы по данным (давление — шаги 1, 2, 5; не от нуля)
         values = [v for s in chart.series for v in s.y]
-        bounds = tight_axis(values, lower=0) if metric == 'pressure' else tight_axis(values, lower=None, mults=(1, 2, 2.5, 4, 5))
+        bounds = tight_axis(values, lower=0) if pressure_axis else tight_axis(values, lower=None, mults=(1, 2, 2.5, 4, 5))
         if bounds:
             chart.y.minimum, chart.y.maximum = bounds
     return chart
@@ -232,7 +242,7 @@ def gis_point_table(raw: pd.DataFrame | None, excluded: Mapping[str, dict]) -> T
         if key in part:
             columns.append(Column(key, label))
     columns.append(Column('_reason', 'Причина исключения'))
-    return Table('points-gis', 'Ручной фильтр точек · термобарика ГИС', part, columns, note=FILTER_NOTE.split(' Уровень')[0], collapsed=True,
+    return Table('points-gis', 'Ручной фильтр точек · термобарика ГИС', part, columns, note=FILTER_NOTE, collapsed=True,
                  action=TableAction('exclude', THERMO, '_point_id', 'Применить ручной фильтр', checked_column='_excluded'))
 
 
@@ -255,7 +265,7 @@ def measurements_table(f: pd.DataFrame) -> Table:
     """«Выбранные замеры · CSV» из 5.8: действующие значения (исключённые — пусто)."""
     d = exclusions.public_table(f).reset_index(drop=True)
     columns = [Column('well', 'Скважина'), Column('date', 'Дата', kind='date'), Column('horizon', 'Горизонт')]
-    for key, label, unit in (('level', 'Уровень жидкости', 'м'), ('pressure', 'Рпл привед.', UNITS['pressure'])):
+    for key, label, unit in (('level', 'Уровень жидкости', 'м'), ('pressure', 'Рпл привед.', UNITS['pressure']), ('p_excess', EXCESS_LABEL, UNITS['pressure'])):
         if key in d:
             columns.append(Column(key, label, unit, 2, 'number'))
     for key, label in (('group', 'Группа'), ('subgroup', 'Подгруппа'), ('file', 'Файл'), ('sheet', 'Лист'),
@@ -281,13 +291,15 @@ def point_table(original: pd.DataFrame, field: str, excluded: Mapping[str, dict]
     part = original[original[field].notna()]
     if part.empty:
         return None
-    part, note = limited(part, FILTER_NOTE)
+    part, note = limited(part, FILTER_NOTE + ' Показатели одного замера исключаются раздельно.')
     ids = part['_point_id'].map(lambda v: exclusions.point_id('response', v, field))
     part = part.assign(_id=ids, _excluded=ids.isin(excluded),
                        _reason=ids.map(lambda i: (excluded.get(i) or {}).get('reason', ''))).reset_index(drop=True)
-    word = 'уровень жидкости' if field == 'level' else 'приведенное давление'
+    word, label = {'level': ('уровень жидкости', 'Уровень'),
+                   'pressure': ('приведенное давление', 'Рпл привед.'),
+                   'p_excess': ('избыточное устьевое давление', EXCESS_LABEL)}[field]
     columns = [Column('well', 'Скважина'), Column('date', 'Дата', kind='date'), Column('horizon', 'Горизонт'),
-               Column(field, 'Уровень' if field == 'level' else 'Рпл привед.',
+               Column(field, label,
                       'м' if field == 'level' else UNITS['pressure'], 2, 'number')]
     for key, label in (('file', 'Файл'), ('sheet', 'Лист'), ('_row', 'Строка')):
         if key in part:
@@ -310,7 +322,7 @@ def object_point_table(raw: pd.DataFrame, excluded: Mapping[str, dict]) -> Table
             columns.append(Column(key, label, kind='number' if key == '_row' else 'text'))
     columns.append(Column('_reason', 'Причина исключения'))
     return Table('points-object', 'Ручной фильтр точек · давление объекта', part.reset_index(drop=True), columns,
-                 note=FILTER_NOTE.split(' Уровень')[0], collapsed=True,
+                 note=FILTER_NOTE, collapsed=True,
                  action=TableAction('exclude', OBJECT, '_point_id', 'Применить ручной фильтр', checked_column='_excluded'))
 
 
@@ -319,7 +331,7 @@ class ResponseModule(Module):
         id='response',
         title='Графики реагирования',
         group='Контроль горизонтов',
-        description='Сравнение скважин внутри горизонта; уровень и приведенное давление на одной диаграмме или отдельно.',
+        description='Сравнение скважин внутри горизонта: уровень жидкости, избыточное устьевое и приведённое пластовое давление.',
         needs=(RESPONSE,),
         optional=(DatasetKind.PRESSURE_SURVEY, DatasetKind.GIS_ANNOTATIONS, DatasetKind.KRS_PLAN, PRODUCTION, THERMO, FILLING, GEO, PACKS),      # эксплуатация — отметки смены режима; ГИС и положение скважин — замеры давления на глубине приведения
         order=40,
@@ -367,12 +379,14 @@ class ResponseModule(Module):
             level = int(f.level.notna().sum()) if 'level' in f else 0
             pressure = int(f.pressure.notna().sum()) if 'pressure' in f else 0
             excluded = sum(int((original['_point_id'] + ':' + m).isin(data.excluded).sum())
-                           for m in ('level', 'pressure') if m in original) if data.excluded and '_point_id' in original else 0
+                           for m in RESPONSE_FIELDS if m in original) if data.excluded and '_point_id' in original else 0
             result.summary = [
                 Stat('Горизонтов', str(f.horizon.nunique())), Stat('Скважин', str(f.well.nunique())),
                 Stat('Период', f'{f.date.min():%d.%m.%Y} – {f.date.max():%d.%m.%Y}'),
                 Stat('Действующих уровней', str(level)), Stat('Замеров давления', str(pressure)),
-                Stat('Исключено точек', str(excluded), 'Уровень и давление одного замера считаются отдельно')]
+                Stat('Исключено точек', str(excluded), 'Показатели одного замера считаются отдельно')]
+            if 'p_excess' in f:
+                result.summary.append(Stat('Замеров Ризб', str(int(f.p_excess.notna().sum()))))
             result.notes.append(Note(VIEW_NOTE))
             gis_depth = params['gis_depth'] if params['gis_depth'] is not None else TARGET_ABS
             gis = gis_for(data, sel.wells, gis_depth) if params['gis_pressure'] else pd.DataFrame()
@@ -385,7 +399,7 @@ class ResponseModule(Module):
             table = gis_pressure_table(gis, gis_depth)
             if table is not None:
                 result.tables.append(table)
-        for field in ('level', 'pressure'):
+        for field in RESPONSE_FIELDS:
             table = point_table(original, field, data.excluded)
             if table is not None:
                 result.tables.append(table)
@@ -417,7 +431,7 @@ class ResponseModule(Module):
             for metric in (['level', 'pressure'] if view == 'separate' else [view]):
                 with_gis = metric == 'pressure' and gis is not None and not gis.empty and gis.pressure.notna().any() \
                     and gis.well.astype(str).isin(set(part.well.astype(str))).any()
-                if metric != 'combined' and not with_gis and (metric not in part or not part[metric].notna().any()):
+                if metric != 'combined' and not with_gis and not has_chart(part, metric, view):
                     continue
                 title = chart_title(ordered(part.well), label, split) + ' · ' + METRIC_WORDS[metric]
                 chart = response_chart(part, metric, title, f'response-{split}-{label}-{metric}', palette,

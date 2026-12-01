@@ -51,7 +51,7 @@ def apply(frames,settings):
         d=source.copy()
         if '_point_id' not in d: d=identify(d,module)
         if module=='response':
-            for metric in ('level','pressure'):
+            for metric in ('level','pressure','p_excess'):
                 if metric in d:
                     mask=(d['_point_id']+':'+metric).isin(excluded)
                     d.loc[mask,metric]=np.nan
@@ -73,7 +73,7 @@ def entry(frames,module,identifier,metric=None,reason='Исключено вру
     if module=='response' and (metric not in r or pd.isna(r[metric])): return None
     result={'id':identifier,'module':module,'metric':metric,'reason':reason,
             'excluded_utc':dt.datetime.now(dt.timezone.utc).isoformat()}
-    for field in ('well','date','kind','horizon','method','study','q','dp2','level','pressure','file','sheet','_row',
+    for field in ('well','date','kind','horizon','method','study','q','dp2','level','pressure','p_excess','file','sheet','_row',
                   'work_hours','gas_volume_m3','water_volume_m3','water_rate','water_flag','bottom_m','tool_diameter_mm','element','top_m','diameter_mm','comment','fact','model','scenario','object','fond'):
         if field not in r: continue
         value=r[field]
