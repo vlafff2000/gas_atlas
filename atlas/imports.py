@@ -1296,7 +1296,7 @@ class Imports:
 
     def krs_load(self, pid: str, name: str, content: bytes, policy: str) -> dict[str, Any]:
         """Книга КРС (КРС_для_Атласа.xlsx, atlas/engine/core/krs_import.py) → ``krs_works`` и ``krs_priority``.
-        Скважины нового файла заменяют прежние строки этих скважин; «оставить прежние» — добавляются только новые скважины."""
+        Строки нового файла заменяют записи тех же скважин за тот же год; другие годы сохраняются."""
         if policy not in POLICIES:
             raise ParamError('Неизвестное правило повторов')
         try:
@@ -1317,8 +1317,7 @@ class Imports:
                 'project': self.projects.summary(saved), 'undo': self._undo(pid)}
 
     def krs_sprav_load(self, pid: str, name: str, content: bytes, policy: str) -> dict[str, Any]:
-        """Справка о выполнении плана КР (Word, atlas/engine/core/krs_sprav_import.py) → ``krs_plan``. Скважины нового файла заменяют прежние
-        строки этих скважин; «оставить прежние» — добавляются только новые."""
+        """Справка о выполнении плана КР: заменяются только записи тех же скважин за тот же год."""
         if policy not in POLICIES:
             raise ParamError('Неизвестное правило повторов')
         try:

@@ -103,23 +103,21 @@ def period_of(date, schedule: str | None, start: int = 11, end: int = 4) -> str:
 
 
 
-def program_groups(program: pd.DataFrame | None, seasons: list[str]) -> dict[str, tuple[str, str]]:
-    """Скважина → (группа плана ГДИ, формулировка программы). Сезоны программы сверяются с выбранными; нет совпадений — вся программа.
-    Несколько причин у скважины — берётся первая по порядку программы (ремонт раньше, чем «давно не проводились»)."""
+def program_groups(program: pd.DataFrame | None, seasons: list[str]) -> dict[tuple[str, str], tuple[str, str]]:
+    """(Скважина, сезон программы) → категория и основание; другие сезоны не подставляются."""
     if program is None or program.empty:
         return {}
     p = program.assign(well=program.well.astype(str))
-    wanted = {_season_key(x) for x in seasons}
-    keep = p[p.season.map(_season_key).isin(wanted)]
-    p = keep if len(keep) else p
-    out: dict[str, tuple[str, str]] = {}
+    wanted = {_program_season_key(x) for x in seasons}
+    p = p[p.season.map(_program_season_key).isin(wanted)]
+    out: dict[tuple[str, str], tuple[str, str]] = {}
     for r in p.itertuples():
-        out.setdefault(r.well, (PROGRAM_REASONS.get(r.reason_kind, r.reason or 'Другое'), f'программа ГДИ {r.season}: {r.stage}, {r.reason}'))
+        out.setdefault((r.well, _program_season_key(r.season)), (PROGRAM_REASONS.get(r.reason_kind, r.reason or 'Другое'), f'программа ГДИ {r.season}: {r.stage}, {r.reason}'))
     return out
 
 
 def season_table(rows: pd.DataFrame, seasons: list[str], limit: float, years: float, rep: pd.DataFrame,
-                 manual: dict[str, str], groups: dict[str, tuple[str, str]] | None = None,
+                 manual: dict[str, str], groups: dict | None = None,
                  schedule: str | None = None, season_months: tuple[int, int] = (11, 4), period_manual: dict[str, str] | None = None) -> pd.DataFrame:
     """По скважине сезона: вердикт, изменение Q, даты сравнения, категория (авто и итоговая) и причина."""
     out = []
@@ -164,7 +162,8 @@ def season_table(rows: pd.DataFrame, seasons: list[str], limit: float, years: fl
                     if len(before) else '; в данных КРС по скважине ремонтов нет')
             auto, reason, krs_year = CAT_NO_REPAIR, 'ремонтов между сравниваемыми ГДИ нет' + note, 0
         if groups is not None:
-            plan_cat, plan_reason = groups.get(well, (CAT_OFF_PROGRAM, 'скважины нет в загруженной программе ГДИ'))
+            study_season = _program_season_key(part.sort_values('date', kind='stable').iloc[-1].season)
+            plan_cat, plan_reason = groups.get((well, study_season), groups.get(well, (CAT_OFF_PROGRAM, 'скважины нет в программе ГДИ выбранного сезона')))
             others = f'; данные КРС: {auto.lower()} ({reason})' if len(mine_rep) else ''
             auto, reason = plan_cat, plan_reason + others
         out.append({'well': well, 'verdict': verdict, 'change': change, 'slice': slice_name, 'slice_edited': 'вручную' if well in (period_manual or {}) else '',
@@ -304,20 +303,25 @@ def _season_key(value) -> str:
     return '-'.join(re.findall(r'\d{4}', str(value)))
 
 
+def _program_season_key(value) -> str:
+    """Закачка 2025 относится к программе следующего отбора 2025–2026."""
+    key = _season_key(value)
+    return f'{key}-{int(key) + 1}' if re.fullmatch(r'\d{4}', key) else key
+
+
 def program_table(rows: pd.DataFrame, program: pd.DataFrame | None, seasons: list[str], done_manual: dict[str, str] | None = None) -> pd.DataFrame:
     """Программа ГДИ против факта: по скважине программы — есть ли исследование в сезоне программы и надёжное ли оно.
-    Сезон программы пуст или не совпал ни с одним выбранным — берутся строки программы всех сезонов выбранных (сверка по полю «Сезон ГДИ»)."""
+    Год закачки сопоставляется программе следующего сезона отбора; чужие сезоны не подставляются."""
     cols = ['well', 'group', 'season', 'stage', 'reason_kind', 'reason', 'status', 'status_note', 'last_date', 'krs_injection']
     if program is None or program.empty:
         return pd.DataFrame(columns=cols)
     p = program.copy()
     p['well'] = p.well.astype(str)
-    wanted = {_season_key(x) for x in seasons}
-    keep = p[p.season.map(_season_key).isin(wanted)]
-    p = keep if len(keep) else p
+    wanted = {_program_season_key(x) for x in seasons}
+    p = p[p.season.map(_program_season_key).isin(wanted)]
     out = []
     for r in p.itertuples():
-        mine = rows[rows.well.eq(r.well) & rows.season.map(_season_key).eq(_season_key(r.season))] if not rows.empty else rows
+        mine = rows[rows.well.eq(r.well) & rows.season.map(_program_season_key).eq(_program_season_key(r.season))] if not rows.empty else rows
         if mine.empty:
             status, last = STATUS_NONE, pd.NaT
         else:
@@ -370,10 +374,10 @@ def season_matrix(rows: pd.DataFrame, program: pd.DataFrame | None, rep: pd.Data
                   ) -> tuple[list[str], list[str], list[list[float | None]], list[list[str]]]:
     """Скважина × сезон: надёжное ГДИ, только ненадёжное, плановое не выполнено, нет данных; «+КРС» — ремонт в год начала сезона (лето перед сезоном).
     Сезоны и скважины — все, что есть в данных ГДИ и в программе; ненадёжные видны (последнее слово за инженером), плановые даты КР не используются."""
-    keyed = rows.assign(sk=rows.season.map(_season_key)) if not rows.empty else rows
+    keyed = rows.assign(sk=rows.season.map(_program_season_key)) if not rows.empty else rows
     planned = {}
     if program is not None and not program.empty:
-        p = program.assign(well=program.well.astype(str), sk=program.season.map(_season_key))
+        p = program.assign(well=program.well.astype(str), sk=program.season.map(_program_season_key))
         planned = {(r.well, r.sk): r for r in p.itertuples()}
     seasons = sorted({k for k in (list(keyed.sk) if not rows.empty else []) + [k for _, k in planned] if k})
     wells = sorted({w for w in (list(rows.well) if not rows.empty else []) + [w for w, _ in planned]}, key=well_key)
@@ -560,8 +564,8 @@ def age_table(rows: pd.DataFrame, rep: pd.DataFrame, program: pd.DataFrame | Non
     now = pd.Timestamp(today) if today is not None else rows.date.max()
     inprog = set()
     if program is not None and not program.empty:
-        wanted = {_season_key(x) for x in (seasons or [])}
-        p = program[program.season.map(_season_key).isin(wanted)] if wanted else program
+        wanted = {_program_season_key(x) for x in (seasons or [])}
+        p = program[program.season.map(_program_season_key).isin(wanted)] if wanted else program
         inprog = set(p.well.astype(str))
     out = []
     for w in sorted(rows.well.unique(), key=well_key):
@@ -838,6 +842,11 @@ class GdiSummaryModule(Module):
         program = data.get(PROGRAM)
         mode = params.get('group_by') or 'auto'
         groups = program_groups(program, seasons) if mode == 'program' or (mode == 'auto' and program is not None and not program.empty) else None
+        if groups is not None and program is not None and not program.empty:
+            available = set(program.season.map(_program_season_key))
+            missing = sorted({_program_season_key(s) for s in seasons} - available)
+            if missing:
+                result.notes.append(Note('Не загружена программа ГДИ на сезон: ' + ', '.join(missing) + '. Программы других сезонов не подставляются.', 'warning'))
         cfg = getattr(data, 'settings', {}) or {}
         table = season_table(rows, seasons, limit, years, rep, parse_manual(params['manual']), groups, cfg.get('season_schedule'),
                              (int(cfg.get('season_start', 11)), int(cfg.get('season_end', 4))), parse_manual(params.get('period_manual', '')))

@@ -26,12 +26,14 @@ def row(*cells):
     return '<w:tr>' + ''.join(cell(c) for c in cells) + '</w:tr>'
 
 
-def sprav() -> bytes:
+def sprav(year=2026) -> bytes:
     head = row('Шифр', 'План', 'План', 'Выполнено', 'Выполнено', 'Примечания', '', '')
     kr = row('КР 1.094-ПА Замена фильтра', '2', [('11(Э)', 'green'), ('13(Н)', 'red')], '1', [('11(Э)', 'green')],
              '2 квартал / Cкв№11 / Начата ремонтом / 06.07.26г / Дата окончания / 01.09.2026г', 'Скв13 статус / В план КР', '')
     tr = row('ТР 3.01 Текущий ремонт', '1', [('15(П)', 'green')], '1', [('15(П)', 'green')], 'Скв 15-25.05.2026-28.05.2026г', '', '')
     body = f'<w:p>{run("Справка по выполнению Плана капитального ремонта скважин на ПХГ в 2026г.")}</w:p><w:tbl>{head}{kr}{tr}</w:tbl>'
+    if year != 2026:
+        body = body.replace('2026', str(year)).replace('.26г', f'.{year % 100:02d}г')
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w') as z:
         z.writestr('[Content_Types].xml', '<Types/>')
@@ -56,3 +58,18 @@ def test_not_confused_with_other_word_tables():
         z.writestr('word/document.xml', f'<w:document {W}><w:body><w:tbl>{row("а", "б", "в", "г", "д", "е")}</w:tbl></w:body></w:document>')
     _, tables = tabular.read_content(other.getvalue(), 'x.docx')
     assert special_kind(tables, 'x.docx')[0] != 'krs_sprav'
+
+
+def test_import_preserves_other_years_and_replaces_only_same_year(tmp_path):
+    from atlas.imports import Imports
+    projects = Projects(tmp_path)
+    pid = make_project(projects)
+    imports = Imports(projects)
+    imports.krs_sprav_load(pid, 'КР 2025.docx', sprav(2025), 'new')
+    imports.krs_sprav_load(pid, 'КР 2026.docx', sprav(2026), 'new')
+    raw = imports._raw_frames(pid, projects.manifest(pid))['krs_plan']
+    assert set(raw.loc[raw.well.eq('11'), 'year']) == {2025, 2026}
+    imports.krs_sprav_load(pid, 'КР 2026.docx', sprav(2026), 'new')
+    raw = imports._raw_frames(pid, projects.manifest(pid))['krs_plan']
+    assert raw.loc[raw.well.eq('11'), 'year'].tolist().count(2026) == 1
+    assert 2025 in set(raw.loc[raw.well.eq('11'), 'year'])

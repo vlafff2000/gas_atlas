@@ -119,9 +119,22 @@ def read_plan(raw: pd.DataFrame) -> pd.DataFrame:
 
 
 def merge(old: pd.DataFrame | None, new: pd.DataFrame, keep_old: bool = False) -> pd.DataFrame:
-    """Скважины нового файла заменяют все прежние строки этих скважин; «оставить прежние» — добавляются только новые скважины."""
+    """Обновляем записи скважины за тот же год, не удаляя ремонты других лет.
+
+    Для наборов без года (например, приоритетов) сохраняется прежнее сопоставление по скважине.
+    """
     if old is None or old.empty:
         return new.reset_index(drop=True)
+    if 'year' in old and 'year' in new:
+        def keys(frame):
+            year = pd.to_numeric(frame.year, errors='coerce').astype('Int64').astype(str)
+            return list(zip(frame.well.astype(str), year))
+        old_keys, new_keys = keys(old), keys(new)
+        if keep_old:
+            known = set(old_keys)
+            return pd.concat([old, new[[key not in known for key in new_keys]]], ignore_index=True)
+        changed = set(new_keys)
+        return pd.concat([old[[key not in changed for key in old_keys]], new], ignore_index=True)
     wells = set(new.well)
     if keep_old:
         return pd.concat([old, new[~new.well.isin(set(old.well))]], ignore_index=True)
