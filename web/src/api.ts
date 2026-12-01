@@ -172,7 +172,7 @@ export interface WellStrips {
 export type FigureData =
   | { kind: 'construction'; data: { well: string; scheme: unknown; gis: boolean } }
   | { kind: 'planshet'; data: {
-      well: string; top: number; bottom: number; cutoff: number; alt: number | null; axis: 'md' | 'abs'; perf: { top: number; bottom: number }[]
+      well: string; top: number; bottom: number; cutoff: number; show_gvk?: boolean; show_kg_labels?: boolean; alt: number | null; axis: 'md' | 'abs'; perf: { top: number; bottom: number }[]
       tracks: { title: string; date: string
         bars: { top: number; bottom: number; kg: number | null; pack: string; gas: boolean }[]
         notes?: { kind: string; pack: string; top: number | null; bottom: number | null }[]        // пометки отчётов ГИС на дату замера: с интервалом — рамка на треке, без — строка внизу

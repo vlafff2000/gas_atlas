@@ -130,6 +130,10 @@ class GisModule(Module):
             Param('gis_notes', 'Пометки отчётов ГИС на графиках', 'boolean', default=True, section='Вид',
                   help='Подсказка точки замера дополняется пометками из отчётов (ремонт, ГВК не достигнут, заглинизированный прослой), на точке — полый ромб. '
                        'Это только подсказка: на расчёты и значения не влияет. Выключите, чтобы скрыть.'),
+            Param('planshet_gvk', 'Показывать линии ГВК', 'boolean', default=True, section='Вид',
+                  show_if={'view': 'planshet'}),
+            Param('planshet_kg_labels', 'Подписывать газонасыщенность интервалов, %', 'boolean', default=False, section='Вид',
+                  show_if={'view': 'planshet'}, help='Подпись находится внутри столбика; для тонких интервалов увеличьте масштаб планшета.'),
             Param('depth_axis', 'Глубина по оси', 'choice', default='md', section=SECTION, show_if={'view': 'planshet'}, options=(
                 Option('md', 'MD, м от стола'), Option('abs', 'а.о., м (альтитуда − MD)')),
                   help='MD — метры от стола, как в таблицах ГИС. а.о. — абсолютная отметка со знаком минус; нужна альтитуда скважины '
@@ -340,7 +344,9 @@ class GisModule(Module):
             return result
         for well in wells:
             chart = gis_well.planshet_chart(well, data[INTERVALS], data[GIS], data.get(DatasetKind.WELL_GEO), labels, params.get('depth_axis', 'md'), params.get('perf_depth', 'abs'),
-                                             data.get(ANNOTATIONS) if params.get('gis_notes', True) else None)
+                                             data.get(ANNOTATIONS) if params.get('gis_notes', True) else None,
+                                             show_gvk=bool(params.get('planshet_gvk', True)),
+                                             show_kg_labels=bool(params.get('planshet_kg_labels', False)))
             if chart is not None:
                 result.charts.append(chart)
         if not result.charts:
