@@ -101,10 +101,10 @@ def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
             assert excess['x'] == ['2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01']
             assert excess['y'] == [0, 2.5, None, None]
             assert level['y'] == [-125, 0, -5, -3]
-            assert excess['format_label'] == 'Ризб' and excess['axis'] == 'y'
+            assert excess['format_label'] == 'Ризб' and excess['axis'] == level['axis']
             assert excess['color'] != level['color'] and excess['legend']
-            assert level['axis'] == 'y2' and chart['y2']['inverse']
-            assert not chart['y']['inverse']
+            assert chart[level['axis']]['inverse']
+            assert 'Ризб' in chart[level['axis']]['label']
 
     names = client.post(root + '/export/series', json={'form': form}).json()['series']['response']
     assert 'Ризб' in names
@@ -121,3 +121,45 @@ def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
     with ZipFile(archive) as pack:
         assert any('Ризб' in pack.read(name).decode('utf-8-sig') for name in pack.namelist() if name.endswith('.csv'))
         assert any('Ризб' in pack.read(name).decode('utf-8') for name in pack.namelist() if name.endswith('.svg'))
+
+
+def test_manometer_well_head_and_excess_share_level_axis_in_export(env):
+    client, pid, projects = env
+    dates = pd.to_datetime(['2025-02-01', '2025-03-01', '2025-04-01'])
+    frames = {'response': pd.DataFrame({'well': ['447'] * 3, 'horizon': ['А'] * 3, 'date': dates,
+                                       'pressure': [80, 81, 82], 'level': [-10, -5, 0]})}
+    settings = projects.manifest(pid)['settings']
+    projects.store.commit(pid, frames=frames, settings={**settings, 'manometer_wells': ['447']})
+    data = [['447', '2025-02-01', 'А', 'Наблюдательная', 4, 4, None, -10, '', ''],
+            ['447', '2025-03-01', 'А', 'Наблюдательная', 5, 2, None, -5, '', ''],
+            ['447', '2025-04-01', 'А', 'Наблюдательная', 0, None, None, 0, '', '']]
+    Imports(projects).survey_load(pid, 'Замеры.xlsx', book(data), 'new')
+    root = f'/api/projects/{pid}'
+    params = {'wells': ['447'], 'view': 'combined', 'split': 'well'}
+    result = client.post('/api/modules/response/run', json={'project': pid, 'params': params})
+    assert result.status_code == 200, result.text
+    form = {'modules': ['response'], 'response_wells': ['447'], 'response_split': 'well',
+            'response_view': 'combined', 'formats': ['svg']}
+    plan = client.post(root + '/export/plan', json={'form': form}).json()
+    assert len(plan['charts']) == 1
+    reply = client.post(root + '/export/chart', json={'form': form, 'chart': plan['charts'][0]['name'],
+                                                     'for_format': True})
+    assert reply.status_code == 200, reply.text
+    for chart in (result.json()['charts'][0], reply.json()):
+        series = {s['name']: s for s in chart['series']}
+        assert series['Давление (глубинный манометр)']['axis'] == 'y'
+        assert series['Уровень жидкости']['axis'] == series['Ризб']['axis'] == series['Руст']['axis'] == 'y2'
+        assert series['Руст']['y'] == [4, 5, 0]
+        assert series['Ризб']['y'] == [None, 2, None]
+        assert all(word in chart['y2']['label'] for word in ('Уровень', 'Ризб', 'Руст'))
+    names = client.post(root + '/export/series', json={'form': form}).json()['series']['response']
+    assert {'Руст', 'Ризб'} <= set(names)
+    hidden = {**form, 'fmt_response_doc': {'series': {'Руст|line': {'line': False, 'marker': False}}}}
+    chart = client.post(root + '/export/chart', json={'form': hidden, 'chart': plan['charts'][0]['name']})
+    assert chart.status_code == 200, chart.text
+    assert 'Руст' not in [s['name'] for s in chart.json()['series']]
+    assert 'Ризб' in [s['name'] for s in chart.json()['series']]
+    head = next(s for s in result.json()['charts'][0]['series'] if s['name'] == 'Руст')
+    removed = client.post(root + '/exclusions', json={'dataset': 'response', 'add': [head['ids'][1]]})
+    assert removed.status_code == 200 and removed.json()['added'] == 1
+    assert projects.data(pid).raw['response'].loc[lambda d: d.well.eq('447'), 'p_wellhead'].tolist() == [4, 5, 0]

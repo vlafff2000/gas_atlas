@@ -32,6 +32,11 @@ export function SeriesLookFields({ s, color, look, onChange }: { s: LookSeries; 
   const setLook = onChange
   return (
     <>
+      {hasLine && hasMarker && <label className="cs-check">
+        <input type="checkbox" checked={look.line !== false || marker}
+          onChange={e => setLook({ line: e.target.checked, marker: e.target.checked })} />
+        Показывать набор данных
+      </label>}
       {hasLine && <fieldset>
         <legend>Линия</legend>
         <label className="cs-check"><input type="checkbox" checked={look.line !== false} onChange={e => setLook({ line: e.target.checked })} /> Показывать линию</label>

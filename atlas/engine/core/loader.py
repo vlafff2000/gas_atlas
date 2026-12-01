@@ -37,6 +37,7 @@ ALIASES = {
     'annulus_q': ['расходгазамксут'], 'annulus_p': ['давлениемк'],     # База межколонок: «расход_газа_МК_сут», «давление_МК»
 }
 ALIASES.update(WELL_ALIASES)
+ALIASES['p_wellhead'] = [*ALIASES['p_wellhead'], 'Руст']
 # Вынос воды по объекту (таблица без скважин): «Дата | Накопленный расход газа | Водный фактор нарастающий |
 # Накопленная вода | Расход воды | Водный Фактор | Объем газа в пласте». Поля ищутся отдельно от общих ALIASES,
 # чтобы «Расход воды» здесь не путался с расходом воды по скважине.
@@ -374,7 +375,7 @@ def detect_layout(head,module='auto'):
             detected='annulus';header=i;break
         if {'well','date'} <= mapping.keys():
             if module != 'auto': detected=module
-            elif 'horizon' in mapping and {'level', 'pressure', 'p_excess'} & mapping.keys(): detected='response'
+            elif 'horizon' in mapping and {'level', 'pressure', 'p_excess', 'p_wellhead'} & mapping.keys(): detected='response'
             elif ('q' in mapping and ('dp2' in mapping or {'p_res','p_bh'}<=mapping.keys())) or {'a_db','b_db'}<=mapping.keys() and 'q' in mapping: detected='gdi'
             elif {'a_db','b_db'}<=mapping.keys(): detected='gdi'        # только коэффициенты a и b: ни Q, ни давлений
             elif 'q' in mapping: detected='production'
@@ -471,7 +472,7 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                     if col in df:
                         supplied=df[col].notna()&df[col].astype(str).str.strip().ne('')&~nodata(df[col])
                         reasons.loc[supplied&numeric(df[col]).isna()]='Некорректное давление в поле '+col
-            for col in ('q','p','hours','p_res','p_bh','dp2','a_db','b_db','pressure','p_excess','level','plan_volume')+WATER_FACTOR_NEW+('water_day',):
+            for col in ('q','p','hours','p_res','p_bh','dp2','a_db','b_db','pressure','p_excess','p_wellhead','level','plan_volume')+WATER_FACTOR_NEW+('water_day',):
                 if col in df:
                     hit=nodata(df[col])
                     if hit.any():
@@ -540,9 +541,10 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                 reasons.loc[df.horizon.eq('')]='Не указан горизонт'
                 if 'level' not in df:df['level']=np.nan
                 if 'pressure' not in df:df['pressure']=np.nan
-                if 'p_excess' in df:
-                    df['p_excess'] = df.p_excess.where(df.p_excess.ge(0))
-                fields = [field for field in ('level', 'pressure', 'p_excess') if field in df]
+                for col in ('p_excess', 'p_wellhead'):
+                    if col in df:
+                        df[col] = df[col].where(df[col].ge(0))
+                fields = [field for field in ('level', 'pressure', 'p_excess', 'p_wellhead') if field in df]
                 reasons.loc[df[fields].isna().all(axis=1)]='Не распознаны уровень и давление: требуется хотя бы один показатель'
                 reasons.loc[supplied_level & df.level.isna()]='Уровень не распознан: допустимо число или число с единицей «м»'
                 reasons.loc[supplied_pressure & df.pressure.isna()]='Некорректное давление'

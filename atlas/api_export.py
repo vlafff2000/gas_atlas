@@ -866,7 +866,7 @@ def routes(projects: Projects) -> list[Route]:
         """Названия наборов данных в графиках каждого модуля — подсказки для правил оформления (по первым графикам модуля)."""
         import re
         from .engine.modules.charts import RESPONSE_PRESSURE_LABELS
-        from .engine.modules.response import EXCESS_LABEL
+        from .engine.modules.response import EXCESS_LABEL, WELLHEAD_LABEL
 
         def series_names(figure):
             for trace in figure.data:
@@ -904,7 +904,7 @@ def routes(projects: Projects) -> list[Route]:
                     'title': title.replace(wells, '{скважина}') if wells and wells in title else title,
                     'x': str(lay.xaxis.title.text or ''), 'y': str(lay.yaxis.title.text or ''),
                     'y2': str(lay.yaxis2.title.text or '') if 'yaxis2' in lay else ''}
-            names = found.setdefault(module, [*RESPONSE_PRESSURE_LABELS.values(), EXCESS_LABEL] if module == 'response' else [])
+            names = found.setdefault(module, [*RESPONSE_PRESSURE_LABELS.values(), EXCESS_LABEL, WELLHEAD_LABEL] if module == 'response' else [])
             names.extend(name for name in dict.fromkeys(series_names(figure)) if name not in names)
         own = []         # наборы данных выбранного графика (для вкладки «Отдельные графики»)
         job = next((j for j in jobs if j.name == body.get('chart')), None) if body.get('chart') else None
