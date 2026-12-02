@@ -207,9 +207,9 @@ class InjectionDeclineModule(Module):
             Param('last_days', 'Окно последнего месяца, сут', 'integer', default=30, minimum=7, maximum=92, section=SECTION_CALC,
                   help='Последние дни сезона: за них считаются закачка и темп. Сдвинуть для отдельного сезона — «Вручную» (last_from)'),
             Param('tail_days', 'Хвост сезона на графике, сут', 'integer', default=45, minimum=14, maximum=120, section=SECTION_CALC),
-            Param('x_mode', 'Ось X на наложении', 'choice', default='start', section=SECTION_VIEW, options=(
-                Option('start', 'От начала закачки'), Option('end', 'До конца закачки (0 = конец)')),
-                help='От начала — конец каждого сезона отмечен пунктиром в цвете кривой. До конца — сезоны совпадают по концу закачки'),
+            Param('x_mode', 'Ось X графиков', 'choice', default='start', section=SECTION_VIEW, options=(
+                Option('start', 'От начала закачки'), Option('end', 'До конца закачки (0 = конец)'), Option('date', 'Календарная дата')),
+                help='Календарная дата применяется ко всем графикам. Сезонные показатели на графиках связи относятся к дате конца закачки.'),
             Param('manual', 'Поправки по сезонам', 'json', default=None, section=SECTION_MANUAL, help=MANUAL_HELP),
         ),
     )
@@ -259,14 +259,15 @@ class InjectionDeclineModule(Module):
             result.notes.append(Note('Темп, нужный для удержания максимума, не рассчитан: по сезонам связь давления с темпом '
                                      'не положительная — выше темп не дал более высокого максимума.', 'warning'))
         result.summary = self.summary(rows) + self.fit_summary(fit)
-        result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None, params.get('x_mode') or 'start')
+        x_mode = params.get('x_mode') or 'start'
+        result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None, x_mode)
         result.tables.append(self.table(rows))
         if any(r['w_start'] is not None for r in rows):
             result.tables.append(self.neutral_table(rows))
         if pressure is not None and any(r['chain'] is not None and not r['chain'].empty for r in rows):
-            result.charts.insert(0, self.neutral_chart(rows))
+            result.charts.insert(0, self.neutral_chart(rows, x_mode))
         if fit is not None and fit['slope'] > 0:
-            result.charts.append(self.hold_chart(rows, fit))
+            result.charts.append(self.hold_chart(rows, fit, x_mode))
             result.tables.append(self.hold_table(rows))
         for r in rows:
             if 'проверьте' in r['basis']:
@@ -292,9 +293,19 @@ class InjectionDeclineModule(Module):
                      f'по {fit["n"]} сезонам, R² = {fit["r2"]:.2f}; оценка по малой выборке')]
 
     @staticmethod
-    def hold_chart(rows: list[dict[str, Any]], fit: dict[str, float]) -> Chart:
+    def hold_chart(rows: list[dict[str, Any]], fit: dict[str, float], x_mode: str = 'start') -> Chart:
         """Максимум давления против среднего темпа сезона и прямая связи: по ней читается темп, нужный для удержания максимума."""
         pts = [r for r in rows if r['in_fit'] and not pd.isna(r['pmax']) and not pd.isna(r['mean_season'])]
+        if x_mode == 'date':
+            pts = sorted(pts, key=lambda r: r['end'])
+            chart = Chart('decline-hold', 'Максимум давления и средний темп по сезонам',
+                          Axis('Дата конца закачки', scale='time'), Axis('Максимум давления', P_UNIT),
+                          y2=Axis('Средний темп закачки сезона', Q_UNIT, from_zero=True))
+            dates = [r['end'] for r in pts]
+            labels = [f'сезон {r["period"]}, конец закачки {r["end"]:%d.%m.%Y}' for r in pts]
+            chart.series.append(Series('Максимум давления', dates, [r['pmax'] for r in pts], 'line', markers=True, labels=labels))
+            chart.series.append(Series('Средний темп', dates, [r['mean_season'] for r in pts], 'line', axis='y2', markers=True, labels=labels))
+            return chart
         chart = Chart('decline-hold', 'Максимум давления и темп закачки, нужный для его удержания',
                       Axis('Средний темп закачки сезона', Q_UNIT, from_zero=True), Axis('Максимум давления', P_UNIT))
         xs = [fit['x_min'], fit['x_max']]
@@ -318,9 +329,9 @@ class InjectionDeclineModule(Module):
     def charts(rows: list[dict[str, Any]], tail_days: int, has_pressure: bool, x_mode: str = 'start') -> list[Chart]:
         out: list[Chart] = []
         if has_pressure:
-            by_end = x_mode == 'end'
-            overlay = Chart('decline-overlay', 'Давление в сезонах закачки: наложение ' + ('по дням до конца закачки' if by_end else 'по дням с начала'),
-                            Axis('Дней до конца закачки (0 = конец)' if by_end else 'Сутки с начала закачки', 'сут', from_zero=not by_end),
+            by_end, by_date = x_mode == 'end', x_mode == 'date'
+            overlay = Chart('decline-overlay', 'Давление в сезонах закачки: ' + ('по дате' if by_date else 'наложение ' + ('по дням до конца закачки' if by_end else 'по дням с начала')),
+                            Axis('Дата', scale='time') if by_date else Axis('Дней до конца закачки (0 = конец)' if by_end else 'Сутки с начала закачки', 'сут', from_zero=not by_end),
                             Axis('Давление', P_UNIT))
             shown = [r for r in rows if r['overlay'] is not None and not r['overlay'].empty]
             lo = min((float(r['overlay'].pressure.min()) for r in shown), default=0.0)
@@ -328,51 +339,63 @@ class InjectionDeclineModule(Module):
             for r in shown:
                 origin = r['end'] if by_end else r['start']
                 samples = r['overlay']
-                x = (samples.date - origin).dt.days.to_numpy(float)
+                x = samples.date.to_numpy() if by_date else (samples.date - origin).dt.days.to_numpy(float)
                 overlay.series.append(Series(f'сезон {r["period"]}', x, samples.pressure.to_numpy(float), 'line', group=r['period'],
                                              markers=True, labels=[d.strftime('%d.%m.%Y') for d in samples.date]))
                 if not by_end:   # конец закачки каждого сезона — пунктирная вертикаль в цвете кривой
-                    end_x = float((r['end'] - r['start']).days)
+                    end_x = r['end'] if by_date else float((r['end'] - r['start']).days)
                     overlay.series.append(Series(f'конец {r["period"]}', [end_x, end_x], [lo, hi], 'line', group=r['period'], dashed=True,
                                                  legend=False, labels=[f'Конец закачки {r["end"]:%d.%m.%Y}'] * 2))
                 if r['end_sample'] is not None:
                     date, value = r['end_sample']
-                    overlay.series.append(Series(f'на конец {r["period"]}', [float((date - origin).days)], [value], 'points',
+                    overlay.series.append(Series(f'на конец {r["period"]}', [date if by_date else float((date - origin).days)], [value], 'points',
                                                  group=r['period'], symbol='square', legend=False,
                                                  labels=[f'Давление на конец закачки {r["end"]:%d.%m.%Y}: {value:.1f} '
                                                          f'(замер {date:%d.%m.%Y})']))
                 if r['max_sample'] is not None:
                     date, value = r['max_sample']
-                    overlay.series.append(Series(f'максимум {r["period"]}', [float((date - origin).days)], [value], 'points',
+                    overlay.series.append(Series(f'максимум {r["period"]}', [date if by_date else float((date - origin).days)], [value], 'points',
                                                  group=r['period'], symbol='diamond', legend=False,
                                                  labels=[f'Максимум давления: {value:.1f} (замер {date:%d.%m.%Y})']))
             out.append(overlay)
-        rate = Chart('decline-rate', 'Суточная закачка по сезонам', Axis('Сутки с начала закачки', 'сут', from_zero=True),
+        by_date = x_mode == 'date'
+        rate = Chart('decline-rate', 'Суточная закачка по сезонам', Axis('Дата', scale='time') if by_date else Axis('Сутки с начала закачки', 'сут', from_zero=True),
                      Axis('Закачка', Q_UNIT, from_zero=True))
         for r in rows:
             d = r['daily']
             if d.empty:
                 continue
-            rate.series.append(Series(f'сезон {r["period"]}', (d.index - r['start']).days.to_numpy(float), d.to_numpy(float) / 1e3,
+            rate.series.append(Series(f'сезон {r["period"]}', d.index.to_numpy() if by_date else (d.index - r['start']).days.to_numpy(float), d.to_numpy(float) / 1e3,
                                       'line', group=r['period'], labels=[t.strftime('%d.%m.%Y') for t in d.index]))
         out.append(rate)
-        tail = Chart('decline-tail', f'Последние {tail_days} сут закачки: давление и темп', Axis('Дней до конца закачки', 'сут'),
+        tail = Chart('decline-tail', f'Последние {tail_days} сут закачки: давление и темп', Axis('Дата', scale='time') if by_date else Axis('Дней до конца закачки', 'сут'),
                      Axis('Давление', P_UNIT), y2=Axis('Закачка', Q_UNIT, from_zero=True))
         for r in rows:
             if has_pressure and r['shown'] is not None and not r['shown'].empty:
                 p = r['shown'][r['shown'].date >= r['end'] - pd.Timedelta(days=tail_days - 1)]
                 if len(p):
-                    tail.series.append(Series(f'сезон {r["period"]}', (p.date - r['end']).dt.days.to_numpy(float),
+                    tail.series.append(Series(f'сезон {r["period"]}', p.date.to_numpy() if by_date else (p.date - r['end']).dt.days.to_numpy(float),
                                               p.pressure.to_numpy(float), 'line', group=r['period'], markers=True,
                                               labels=[d.strftime('%d.%m.%Y') for d in p.date]))
             d = r['daily'][r['daily'].index >= r['end'] - pd.Timedelta(days=tail_days - 1)]
             if len(d):
-                tail.series.append(Series(f'закачка {r["period"]}', (d.index - r['end']).days.to_numpy(float), d.to_numpy(float) / 1e3,
+                tail.series.append(Series(f'закачка {r["period"]}', d.index.to_numpy() if by_date else (d.index - r['end']).days.to_numpy(float), d.to_numpy(float) / 1e3,
                                           'line', group=r['period'], dashed=True, axis='y2', legend=False,
                                           labels=[t.strftime('%d.%m.%Y') for t in d.index]))
         out.append(tail)
         pts = [r for r in rows if not pd.isna(r['fall']) and not pd.isna(r['last_mean'])]
         if pts:
+            if by_date:
+                pts.sort(key=lambda r: r['end'])
+                scatter = Chart('decline-scatter', 'Темп последнего месяца и спад давления по сезонам',
+                                Axis('Дата конца закачки', scale='time'), Axis('Спад давления от максимума', P_UNIT, from_zero=True),
+                                y2=Axis('Средний темп последнего месяца', Q_UNIT, from_zero=True))
+                dates = [r['end'] for r in pts]
+                labels = [f'сезон {r["period"]}, конец закачки {r["end"]:%d.%m.%Y}' for r in pts]
+                scatter.series.append(Series('Спад давления', dates, [r['fall'] for r in pts], 'line', markers=True, labels=labels))
+                scatter.series.append(Series('Темп последнего месяца', dates, [r['last_mean'] for r in pts], 'line', axis='y2', markers=True, labels=labels))
+                out.append(scatter)
+                return out
             scatter = Chart('decline-scatter', 'Темп закачки в последний месяц и спад давления',
                             Axis('Средний темп последнего месяца', Q_UNIT, from_zero=True),
                             Axis('Спад давления от максимума', P_UNIT, from_zero=True))
@@ -382,25 +405,25 @@ class InjectionDeclineModule(Module):
         return out
 
     @staticmethod
-    def neutral_chart(rows: list[dict[str, Any]]) -> Chart:
+    def neutral_chart(rows: list[dict[str, Any]], x_mode: str = 'start') -> Chart:
         """Давление от начала закачки до первого дня следующего отбора: маркер начала закачки, пунктирная вертикаль начала отбора."""
         chart = Chart('decline-neutral', 'Нейтральный период: давление от начала закачки до первого дня отбора',
-                      Axis('Сутки с начала закачки', 'сут', from_zero=True), Axis('Давление', P_UNIT))
+                      Axis('Дата', scale='time') if x_mode == 'date' else Axis('Сутки с начала закачки', 'сут', from_zero=True), Axis('Давление', P_UNIT))
         rows = [r for r in rows if r['chain'] is not None and not r['chain'].empty]
         lo = min(float(r['chain'].pressure.min()) for r in rows)
         hi = max(float(r['chain'].pressure.max()) for r in rows)
         for r in rows:
             c, start = r['chain'], r['start']
-            x = (c.date - start).dt.days.to_numpy(float)
+            x = c.date.to_numpy() if x_mode == 'date' else (c.date - start).dt.days.to_numpy(float)
             chart.series.append(Series(f'сезон {r["period"]}', x, c.pressure.to_numpy(float), 'line', group=r['period'], markers=True,
                                        labels=[d.strftime('%d.%m.%Y') for d in c.date]))
-            chart.series.append(Series(f'начало закачки {r["period"]}', [0.0], [float(c.pressure.iloc[0])], 'points', group=r['period'],
+            chart.series.append(Series(f'начало закачки {r["period"]}', [start if x_mode == 'date' else 0.0], [float(c.pressure.iloc[0])], 'points', group=r['period'],
                                        symbol='square', legend=False, labels=[f'Начало закачки {start:%d.%m.%Y}']))
-            wx = float((r['w_start'] - start).days)
+            wx = r['w_start'] if x_mode == 'date' else float((r['w_start'] - start).days)
             chart.series.append(Series(f'начало отбора {r["period"]}', [wx, wx], [lo, hi], 'line', group=r['period'], dashed=True,
                                        legend=False, labels=[f'Начало отбора {r["w_start"]:%d.%m.%Y}, нейтральный период {r["neutral_days"]} сут'] * 2))
             if r['p_w'] is not None:
-                chart.series.append(Series(f'до отбора {r["period"]}', [float((r['p_w_date'] - start).days)], [r['p_w']], 'points',
+                chart.series.append(Series(f'до отбора {r["period"]}', [r['p_w_date'] if x_mode == 'date' else float((r['p_w_date'] - start).days)], [r['p_w']], 'points',
                                            group=r['period'], symbol='diamond', legend=False,
                                            labels=[f'Давление до отбора {r["p_w_date"]:%d.%m.%Y}: {r["p_w"]:.1f}']))
         return chart
