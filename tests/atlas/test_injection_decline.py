@@ -144,6 +144,33 @@ def test_overlay_marks_end_of_each_season():
     assert -4.0 in list(line.x) and 2.0 in list(line.x)                  # 25 июня — за 4 сут до конца, 1 июля — через 2 сут после
 
 
+def test_calendar_dates_on_all_charts_and_pressure_markers():
+    import json
+    from atlas.render import to_plotly
+
+    prod = production()
+    prod.loc[prod.period.eq('2023') & prod.kind.eq('injection'), 'q'] = 200000.0
+    pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-01')], 'pressure': [108.0]})], ignore_index=True)
+    result = run({'x_mode': 'date', 'manual': {'2022': {'max_date': '2022-06-11'}}}, frame=prod, pres=pres)
+    charts = {c.id: c for c in result.charts}
+    assert {'decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral', 'decline-scatter', 'decline-hold'} <= charts.keys()
+    assert all(c.x.scale == 'time' for c in charts.values())
+    overlay = charts['decline-overlay']
+    line = next(s for s in overlay.series if s.name == 'сезон 2022')
+    for name in ('на конец 2022', 'максимум 2022'):
+        marker = next(s for s in overlay.series if s.name == name)
+        assert pd.Timestamp(marker.x[0]) in set(pd.to_datetime(line.x))
+        assert marker.y[0] == line.y[list(pd.to_datetime(line.x)).index(pd.Timestamp(marker.x[0]))]
+    assert pd.Timestamp(next(s for s in overlay.series if s.name == 'на конец 2022').x[0]) == pd.Timestamp('2022-07-01')
+    assert pd.Timestamp(next(s for s in charts['decline-neutral'].series if s.name == 'начало отбора 2022').x[0]) == pd.Timestamp('2022-08-01')
+    for chart_id in ('decline-scatter', 'decline-hold'):
+        assert all(pd.Timestamp(s.x[0]) == pd.Timestamp('2022-06-29') for s in charts[chart_id].series)
+        assert charts[chart_id].y2 is not None
+    json.dumps(result.to_json(thin=False), allow_nan=False)
+    for chart in charts.values():
+        assert to_plotly(chart).layout.xaxis.type == 'date'
+
+
 def test_neutral_period_pressure_before_withdrawal():
     pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-01')], 'pressure': [108.0]})], ignore_index=True)
     result = run(pres=pres)
