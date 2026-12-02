@@ -149,9 +149,33 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
           </div>
         </fieldset>
       ))}
+      {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} />}
       </div>
     </div>
   )
+}
+
+/** Дата технологического конца задаётся отдельно для каждого выбранного сезона. */
+function TechEndDates({ project, spec, values, onChange }: { project: string; spec: ModuleSpec; values: Params; onChange: (v: Record<string, unknown>) => void }) {
+  const [seasons, setSeasons] = useState<string[]>([])
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api.paramOptions(spec.id, project, 'periods', {}, ctrl.signal).then(setSeasons)
+      .catch(e => { if ((e as Error).name !== 'AbortError') setSeasons([]) })
+    return () => ctrl.abort()
+  }, [project, spec.id])
+  const selected = (values.periods as string[] | undefined) ?? []
+  const shown = selected.length ? seasons.filter(s => selected.includes(s)) : seasons.slice(-Number(values.seasons || 5))
+  const manual = (values.manual && typeof values.manual === 'object' ? values.manual : {}) as Record<string, Record<string, unknown>>
+  if (!shown.length) return null
+  return <fieldset className="param-section"><span className="param-title">Конец по технологическому режиму</span>
+    <div className="param-fields">{shown.map(season => <label className="field" key={season}>
+      <span className="field-label">Сезон {season}</span>
+      <input type="date" aria-label={`Конец по технологическому режиму, сезон ${season}`}
+        value={typeof manual[season]?.tech_end === 'string' ? String(manual[season].tech_end) : ''}
+        onChange={e => { const entry = { ...manual[season] }; if (e.target.value) entry.tech_end = e.target.value; else delete entry.tech_end
+          onChange({ ...manual, [season]: entry }) }} />
+    </label>)}</div></fieldset>
 }
 
 /** Одиночный выбор, варианты которого считает модуль (скважина ЭЛПРО при выбранном режиме). */

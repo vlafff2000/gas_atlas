@@ -27,7 +27,7 @@ NOTE = ('Сезоны закачки; объём и темп — по сутка
         'Подсказки: границы сезона — из проекта («Настройки → Расписание периодов» или автоопределение); максимум — наибольший '
         'замер внутри сезона; давление на конец закачки — замер на ближайшую дату после её окончания (1–4 сут), иначе ближайший '
         'замер в пределах 30 суток. Всё это можно поправить в параметре «Вручную».')
-MANUAL_HELP = ('JSON по сезонам, ключ — название сезона: {"2023": {"start": "2023-04-01", "end": "2023-10-18", '
+MANUAL_HELP = ('JSON по сезонам, ключ — название сезона: {"2023": {"start": "2023-04-01", "end": "2023-10-18", "tech_end": "2023-10-15", '
                '"max_date": "2023-10-12", "last_from": "2023-09-19", "w_start": "2023-11-05", "fit": false}}. Можно задать любые '
                'поля; остальное — автоматически. "w_start" — первый день следующего отбора; "fit": false — не брать сезон в связь.')
 NEUTRAL_COLUMNS = [Column('period', 'Сезон закачки'), Column('end', 'Конец закачки', kind='date'),
@@ -45,6 +45,7 @@ HOLD_COLUMNS = [Column('period', 'Сезон'), Column('pmax', 'Максимум
                 Column('gap_last', 'Нужный темп минус темп последнего месяца', Q_UNIT, 1, 'number'),
                 Column('in_fit', 'В связи «давление — темп»')]
 COLUMNS = [Column('period', 'Сезон'), Column('start', 'Начало', kind='date'), Column('end', 'Конец', kind='date'),
+           Column('tech_end', 'Конец по технологическому режиму', kind='date'),
            Column('max_date', 'Дата максимума', kind='date'), Column('pmax', 'Максимум давления', P_UNIT, 1, 'number'),
            Column('p_end', 'Давление на конец закачки', P_UNIT, 1, 'number'),
            Column('fall', 'Спад от максимума', P_UNIT, 1, 'number'),
@@ -78,6 +79,7 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
     entry = _manual_for(manual, row.period)
     start = _date(entry, 'start', row.period, row.start)
     end = _date(entry, 'end', row.period, row.end)
+    tech_end = _date(entry, 'tech_end', row.period, None)
     daily = S._daily(rows_of(df, 'injection', row.period))
     daily = daily[(daily.index >= start) & (daily.index <= end)]
     flow = daily[daily > 0]
@@ -129,7 +131,7 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
     mean_season = float(flow.mean()) / 1e3 if len(flow) else np.nan
     mean_last = float(last.mean()) / 1e3 if len(last) else np.nan
     return {
-        'period': row.period, 'start': start, 'end': end, 'max_date': max_date, 'pmax': pmax, 'p_end': p_end,
+        'period': row.period, 'start': start, 'end': end, 'tech_end': tech_end, 'max_date': max_date, 'pmax': pmax, 'p_end': p_end,
         'fall': (pmax - p_end) if pmax is not None and p_end is not None else np.nan,
         'since_max': (end - max_date).days if max_date is not None else np.nan,
         'volume': float(flow.sum()) / 1e6, 'last_volume': float(last.sum()) / 1e6, 'last_mean': mean_last,
@@ -208,8 +210,8 @@ class InjectionDeclineModule(Module):
                   help='Последние дни сезона: за них считаются закачка и темп. Сдвинуть для отдельного сезона — «Вручную» (last_from)'),
             Param('tail_days', 'Хвост сезона на графике, сут', 'integer', default=45, minimum=14, maximum=120, section=SECTION_CALC),
             Param('x_mode', 'Ось X графиков', 'choice', default='start', section=SECTION_VIEW, options=(
-                Option('start', 'От начала закачки'), Option('end', 'До конца закачки (0 = конец)'), Option('date', 'Календарная дата')),
-                help='Календарная дата применяется ко всем графикам. Сезонные показатели на графиках связи относятся к дате конца закачки.'),
+                Option('start', 'От начала закачки'), Option('end', 'До конца закачки (0 = конец)'), Option('date', 'День и месяц')),
+                help='День и месяц совпадают для разных лет. Сезонные показатели относятся к дате конца закачки.'),
             Param('manual', 'Поправки по сезонам', 'json', default=None, section=SECTION_MANUAL, help=MANUAL_HELP),
         ),
     )
@@ -269,10 +271,61 @@ class InjectionDeclineModule(Module):
         if fit is not None and fit['slope'] > 0:
             result.charts.append(self.hold_chart(rows, fit, x_mode))
             result.tables.append(self.hold_table(rows))
+        self.add_tech_markers(result.charts, rows, x_mode)
+        if x_mode == 'date':
+            self.calendar_days(result.charts)
         for r in rows:
             if 'проверьте' in r['basis']:
                 result.notes.append(Note(f'Сезон {r["period"]}: {r["basis"]}.', 'warning'))
         return result
+
+    @staticmethod
+    def add_tech_markers(charts: list[Chart], rows: list[dict[str, Any]], x_mode: str) -> None:
+        """Технологические даты — отдельные вертикали, не меняющие границы расчёта."""
+        for chart in charts:
+            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
+                continue
+            vals = [float(v) for s in chart.series if s.axis == 'y' for v in s.y if v is not None and np.isfinite(v)]
+            if not vals:
+                continue
+            lo, hi = min(vals), max(vals)
+            if lo == hi:
+                lo, hi = lo - 1, hi + 1
+            for r in rows:
+                d = r['tech_end']
+                if d is None:
+                    continue
+                origin = r['end'] if chart.id == 'decline-tail' or (chart.id == 'decline-overlay' and x_mode == 'end') else r['start']
+                x = d if x_mode == 'date' else float((d - origin).days)
+                chart.series.append(Series(f'технологический конец {r["period"]}', [x, x], [lo, hi], 'line',
+                                           group=r['period'], dash='dot', legend=False, format_label='Конец по технологическому режиму',
+                                           labels=[f'Конец по технологическому режиму: {d:%d.%m.%Y}'] * 2))
+
+    @staticmethod
+    def calendar_days(charts: list[Chart]) -> None:
+        """Общая високосная шкала дня и месяца; разрыв кривой при переходе через Новый год."""
+        for chart in charts:
+            if chart.x.scale != 'time':
+                continue
+            chart.x.label = 'День и месяц'
+            chart.x.style = {**chart.x.style, 'date_format': 'dd.MM'}
+            for series in chart.series:
+                xs, ys, labels = [], [], []
+                previous = None
+                for i, (x, y) in enumerate(zip(series.x, series.y)):
+                    d = pd.Timestamp(x)
+                    aligned = d.replace(year=2000)
+                    if previous is not None and aligned < previous and series.kind == 'line':
+                        xs.append(None); ys.append(None)
+                        if series.labels is not None:
+                            labels.append('')
+                    xs.append(aligned); ys.append(y)
+                    if series.labels is not None:
+                        labels.append(series.labels[i])
+                    previous = aligned
+                series.x, series.y = xs, ys
+                if series.labels is not None:
+                    series.labels = labels
 
     @staticmethod
     def summary(rows: list[dict[str, Any]]) -> list[Stat]:
