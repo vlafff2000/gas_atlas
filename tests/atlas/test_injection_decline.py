@@ -161,14 +161,35 @@ def test_calendar_dates_on_all_charts_and_pressure_markers():
         marker = next(s for s in overlay.series if s.name == name)
         assert pd.Timestamp(marker.x[0]) in set(pd.to_datetime(line.x))
         assert marker.y[0] == line.y[list(pd.to_datetime(line.x)).index(pd.Timestamp(marker.x[0]))]
-    assert pd.Timestamp(next(s for s in overlay.series if s.name == 'на конец 2022').x[0]) == pd.Timestamp('2022-07-01')
-    assert pd.Timestamp(next(s for s in charts['decline-neutral'].series if s.name == 'начало отбора 2022').x[0]) == pd.Timestamp('2022-08-01')
+    assert pd.Timestamp(next(s for s in overlay.series if s.name == 'на конец 2022').x[0]) == pd.Timestamp('2000-07-01')
+    assert pd.Timestamp(next(s for s in charts['decline-neutral'].series if s.name == 'начало отбора 2022').x[0]) == pd.Timestamp('2000-08-01')
     for chart_id in ('decline-scatter', 'decline-hold'):
-        assert all(pd.Timestamp(s.x[0]) == pd.Timestamp('2022-06-29') for s in charts[chart_id].series)
+        assert all(pd.Timestamp(s.x[0]) == pd.Timestamp('2000-06-29') for s in charts[chart_id].series)
         assert charts[chart_id].y2 is not None
     json.dumps(result.to_json(thin=False), allow_nan=False)
     for chart in charts.values():
         assert to_plotly(chart).layout.xaxis.type == 'date'
+        assert chart.x.style['date_format'] == 'dd.MM'
+
+
+def test_technical_end_is_separate_and_marks_each_time_chart():
+    result = run({'x_mode': 'date', 'manual': {'2022': {'tech_end': '2022-06-20'}}})
+    assert table(result).loc['2022'].end == pd.Timestamp('2022-06-29')
+    assert table(result).loc['2022'].tech_end == pd.Timestamp('2022-06-20')
+    for chart in result.charts:
+        if chart.id in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
+            s = next(s for s in chart.series if s.name == 'технологический конец 2022')
+            assert s.x == [pd.Timestamp('2000-06-20')] * 2
+            assert '20.06.2022' in s.labels[0]
+
+
+def test_common_calendar_preserves_leap_day_and_breaks_at_year_boundary():
+    from atlas.contract import Axis, Chart, Series
+    c = Chart('sample', 'sample', Axis('Дата', scale='time'), Axis('Значение'))
+    c.series.append(Series('ряд', [pd.Timestamp('2019-12-31'), pd.Timestamp('2020-01-01'), pd.Timestamp('2020-02-29')], [1, 2, 3], 'line', labels=['a', 'b', 'c']))
+    InjectionDeclineModule.calendar_days([c])
+    assert c.series[0].x == [pd.Timestamp('2000-12-31'), None, pd.Timestamp('2000-01-01'), pd.Timestamp('2000-02-29')]
+    assert c.series[0].y == [1, None, 2, 3]
 
 
 def test_neutral_period_pressure_before_withdrawal():
