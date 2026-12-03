@@ -256,8 +256,6 @@ export const LARGE_DEMO_HINT = 'Синтетика для проверки ск�
 
 export const api = {
   balanceLoad: (password: string) => request<{ token: string; count: number }>('/api/balance/load', json('POST', { password })),
-  balanceUnlock: (password: string, confirmation: string) => request<{ token: string }>('/api/balance/unlock', json('POST', { password, confirmation })),
-  balanceLock: (token: string) => request<{ ok: boolean }>('/api/balance/lock', json('POST', { token })),
   modules: () => request<ModuleSpec[]>('/api/modules'),
   projects: () => request<Project[]>('/api/projects'),
   createDemo: (large = false) => request<{ id: string }>('/api/projects/demo', json('POST', { large })),

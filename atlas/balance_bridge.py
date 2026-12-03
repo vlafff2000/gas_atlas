@@ -1,7 +1,6 @@
 """Получение рассчитанных рядов балансовой модели по запросу инженера."""
 from __future__ import annotations
 
-import base64
 import json
 import math
 import secrets
@@ -16,17 +15,14 @@ _LOCK = threading.Lock()
 _DATA: OrderedDict[str, list[dict]] = OrderedDict()
 
 
-def load(password: str) -> tuple[str, int]:
-    if not isinstance(password, str) or not password or len(password) > 1024:
-        raise ParamError('Введите пароль балансовой модели.')
-    auth = base64.b64encode(('owner:' + password).encode('utf-8')).decode('ascii')
-    request = Request('http://127.0.0.1:8771/api/v1/balance/current', headers={'Authorization': 'Basic ' + auth})
+def load(password: str | None = None) -> tuple[str, int]:
+    request = Request('http://127.0.0.1:8771/api/v1/balance/current')
     try:
         with urlopen(request, timeout=30) as response:
             data = response.read(16 * 1024 * 1024 + 1)
     except HTTPError as exc:
         if exc.code == 401:
-            raise ParamError('Неверный пароль балансовой модели.') from None
+            raise ParamError('Обновите отдельную программу балансовой модели: эта версия ещё требует пароль.') from None
         if exc.code == 409:
             raise ParamError('В балансовой модели сначала загрузите исходную книгу.') from None
         raise ParamError(f'Балансовая модель вернула ошибку {exc.code}.') from None

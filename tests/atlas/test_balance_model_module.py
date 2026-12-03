@@ -26,7 +26,6 @@ def project():
 
 
 def test_model_and_comparison(monkeypatch):
-    monkeypatch.setattr('atlas.modules.balance_model.allowed', lambda token: token == 'ok')
     monkeypatch.setattr('atlas.modules.balance_model.read_case', lambda path: (C, InitialState(date(2025, 1, 1), 70), [], []))
     data = project()
     params = {'access': {'token': 'ok'}, 'workbook': '/example.xlsm', 'plan_seasons': []}
@@ -52,7 +51,6 @@ def test_monthly_plan_distributes_volume_through_scheduled_days():
 
 
 def test_model_replaces_selected_season_and_reports_deviation(monkeypatch):
-    monkeypatch.setattr('atlas.modules.balance_model.allowed', lambda token: token == 'ok')
     monkeypatch.setattr('atlas.modules.balance_model.read_case', lambda path: (C, InitialState(date(2025, 1, 1), 70), [], []))
     data = project()
     params = {'access': {'token': 'ok'}, 'workbook': '/example.xlsm', 'plan_seasons': ['Отбор · 2024-2025']}
@@ -63,22 +61,3 @@ def test_model_replaces_selected_season_and_reports_deviation(monkeypatch):
     errors = result.tables[0].frame.set_index('metric')
     assert errors.loc['Расход газа', 'max_abs'] == 1
     assert errors.loc['Отбор: месячный объём, по группам', 'max_abs'] == 28
-
-
-def test_api_cache_does_not_bypass_expired_access(monkeypatch, tmp_path):
-    from starlette.testclient import TestClient
-    from atlas.api import create_app
-    from atlas.balance_model import access
-    monkeypatch.setattr(access, 'credential_path', lambda: tmp_path / 'credentials.sqlite3')
-    monkeypatch.setattr('atlas.modules.balance_model.read_case', lambda path: (C, InitialState(date(2025, 1, 1), 70), [], []))
-    class Projects:
-        def select(self, pid, needs, optional, flt=None):
-            return project()
-    client = TestClient(create_app(Projects()))
-    unlocked = client.post('/api/balance/unlock', json={'password': 'long-password-123', 'confirmation': 'long-password-123'}).json()
-    token = unlocked['token']
-    req = {'project': 'test', 'params': {'access': {'token': token}, 'workbook': '/example.xlsm', 'plan_seasons': []}}
-    assert client.post('/api/modules/balance-model/run', json=req).json()['charts']
-    assert client.post('/api/balance/lock', json={'token': token}).status_code == 200
-    result = client.post('/api/modules/balance-model/run', json=req).json()
-    assert not result['charts'] and any('пароль' in n['text'] for n in result['notes'])
