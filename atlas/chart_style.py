@@ -199,7 +199,8 @@ def clean_look(raw: Any, index: int) -> dict[str, Any]:
 ANNOTATIONS = 30
 ANNOTATION_KINDS = ('hline', 'vline', 'hband', 'vband', 'text')
 ANNOTATION = {'kind': ANNOTATION_KINDS, 'value': 'text', 'to': 'text', 'x': 'text', 'y': 'text', 'text': 'text', 'color': 'color',
-              'width': ('num', 0.5, 8), 'dash': DASHES, 'size': ('num', 6, 36)}
+              'width': ('num', 0.5, 8), 'dash': DASHES, 'size': ('num', 6, 48), 'opacity': ('num', 0, 1),
+              'text_color': 'color', 'font': FONTS, 'bold': 'bool', 'italic': 'bool', 'rotation': ('num', -180, 180)}
 ANNOTATION_NEEDS = {'hline': ('value',), 'vline': ('value',), 'hband': ('value', 'to'), 'vband': ('value', 'to'), 'text': ('x', 'y', 'text')}
 ANNOTATION_TITLES = {'hline': 'линия уровня', 'vline': 'вертикальная линия', 'hband': 'горизонтальная полоса', 'vband': 'вертикальная полоса', 'text': 'подпись'}
 LABELS.update({'value': 'значение', 'to': 'до', 'x': 'X', 'y': 'Y', 'text': 'текст', 'kind': 'вид', 'size': 'размер'})
@@ -228,7 +229,7 @@ def clean_chart(raw: Any) -> dict[str, Any]:
     """Настройки графика: заголовок, шрифты, легенда, сетка, фон, аннотации."""
     out = _fill(raw, 'График', CHART_FMT)
     notes = clean_annotations(raw.get('annotations')) if isinstance(raw, Mapping) else []
-    if notes:
+    if isinstance(raw, Mapping) and 'annotations' in raw:
         out['annotations'] = notes
     return out
 

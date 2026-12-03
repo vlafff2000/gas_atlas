@@ -116,6 +116,31 @@ def test_annotations_validated_and_reach_the_file():
             clean_format({'chart': {'annotations': bad}})
 
 
+def test_annotation_format_and_empty_override_are_preserved():
+    import matplotlib.pyplot as plt
+    from atlas.engine.core.export_style import draw_annotations
+    note = [
+        {'kind': 'hline', 'value': '5', 'text': 'Уровень', 'color': '#112233', 'text_color': '#445566',
+         'width': 3, 'dash': 'dot', 'size': 18, 'font': 'times', 'bold': True, 'italic': True, 'rotation': 30},
+        {'kind': 'hband', 'value': '1', 'to': '3', 'color': '#778899', 'opacity': 0.4},
+    ]
+    doc = clean_format({'chart': {'annotations': note}})
+    assert doc['chart']['annotations'] == note
+    fig, ax = plt.subplots()
+    try:
+        draw_annotations(ax, doc['chart']['annotations'], False, None)
+        assert ax.lines[0].get_linestyle() == ':' and ax.lines[0].get_linewidth() == 3
+        assert ax.patches[0].get_alpha() == 0.4
+        text = ax.texts[0]
+        assert text.get_color() == '#445566' and text.get_fontweight() == 'bold' and text.get_fontstyle() == 'italic'
+        assert text.get_fontsize() == 18 and text.get_rotation() == 30
+    finally:
+        plt.close(fig)
+    original = chart()
+    original.style = {'annotations': note}
+    assert apply_format(original, clean_format({'chart': {'annotations': []}})).style['annotations'] == []
+
+
 def test_hatch_for_bars_reaches_the_file():
     from atlas.contract import ParamError
     from atlas.render import to_plotly

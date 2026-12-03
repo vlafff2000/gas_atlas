@@ -135,7 +135,7 @@ function AnnotationFields({ value, set }: { value: Annotation[] | undefined; set
     setRows(next)
     const done = next.filter(complete) as Annotation[]
     sent.current = JSON.stringify(done)
-    set(done.length ? done : undefined)
+    set(done)
   }
   const edit = (i: number, patch: Partial<Annotation>) => commit(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)))
   return (
@@ -151,12 +151,18 @@ function AnnotationFields({ value, set }: { value: Annotation[] | undefined; set
               <Text label="X" value={a.x} placeholder="число или дата" onChange={v => edit(i, { x: v })} />
               <Text label="Y" value={a.y} placeholder="число" onChange={v => edit(i, { y: v })} />
             </div>}
-            <Text label="Текст" value={a.text} placeholder={a.kind === 'text' ? 'обязательно' : 'нет'} onChange={v => edit(i, { text: v })} />
+            <Field label="Текст"><textarea value={a.text ?? ''} placeholder={a.kind === 'text' ? 'обязательно' : 'нет'} rows={2} onChange={e => edit(i, { text: e.target.value })} /></Field>
             <div className="cs-row">
-              <Color label="Цвет" value={a.color} onChange={v => edit(i, { color: v })} />
+              {a.kind !== 'text' && <Color label={a.kind.endsWith('band') ? 'Цвет полосы' : 'Цвет линии'} value={a.color} onChange={v => edit(i, { color: v })} />}
               {a.kind !== 'text' && !a.kind.endsWith('band') && <Num label="Толщина" value={a.width} min={0.5} max={8} step={0.5} onChange={v => edit(i, { width: v })} />}
-              {a.kind === 'text' && <Num label="Размер" value={a.size} min={6} max={36} onChange={v => edit(i, { size: v })} />}
+              {a.kind.endsWith('band') && <Num label="Непрозрачность (0–1)" value={a.opacity} min={0} max={1} step={0.05} onChange={v => edit(i, { opacity: v })} />}
             </div>
+            {(a.kind === 'hline' || a.kind === 'vline') && <Choice label="Стиль линии" value={a.dash} options={LINE_STYLES} onChange={v => edit(i, { dash: v })} />}
+            <div className="cs-row"><Color label="Цвет текста" value={a.text_color ?? (a.kind === 'text' ? a.color : undefined)} onChange={v => edit(i, { text_color: v })} />
+              <Num label="Размер текста" value={a.size} min={6} max={48} onChange={v => edit(i, { size: v })} />
+              <Num label="Поворот, °" value={a.rotation} min={-180} max={180} onChange={v => edit(i, { rotation: v })} /></div>
+            <Choice label="Шрифт текста" value={a.font} options={FONT_OPTIONS} onChange={v => edit(i, { font: v })} />
+            <div className="cs-row"><Flag label="Жирный" value={a.bold} onChange={v => edit(i, { bold: v })} /><Flag label="Курсив" value={a.italic} onChange={v => edit(i, { italic: v })} /></div>
           </>}
           <div className="cs-actions"><button type="button" onClick={() => commit(rows.filter((_, j) => j !== i))}>Удалить</button></div>
         </div>))}

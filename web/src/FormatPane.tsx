@@ -209,7 +209,7 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
               }
               onDoc({ ...doc, axes, chart: compact({ ...doc.chart, y_fit: mode }) })
             }} />}
-            <ChartStyleFields value={doc.chart ?? {}} set={setChart} heat={!!chart.heat} strips={!!chart.strips} segments={chart.series.some(s => !!s.segments)} tableWells={!!chart.table?.wells?.length} fresh={chart.series.some(s => s.age !== undefined && s.age !== null)} />
+            <ChartStyleFields value={{ ...doc.chart, annotations: doc.chart?.annotations ?? chart.style?.annotations }} set={setChart} heat={!!chart.heat} strips={!!chart.strips} segments={chart.series.some(s => !!s.segments)} tableWells={!!chart.table?.wells?.length} fresh={chart.series.some(s => s.age !== undefined && s.age !== null)} />
             <div className="cs-actions">
               <Brush kind="chart" value={doc.chart} paste={v => setChart(v)} />
               <button type="button" onClick={() => onDoc({ ...doc, chart: undefined })} disabled={!doc.chart || !Object.keys(doc.chart).length}>Сбросить график</button>
