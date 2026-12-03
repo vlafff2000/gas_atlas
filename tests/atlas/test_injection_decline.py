@@ -316,6 +316,35 @@ def test_withdrawal_schedule_works_without_withdrawal_flow():
     assert row.w_start == pd.Timestamp('2022-11-01')
 
 
+def test_combined_chart_separates_series_and_continues_pressure_to_withdrawal(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [
+        {'date': '2022-06-20', 'pressure': 102.0, 'gas_rate': 0.1},
+        {'date': '2022-07-20', 'pressure': 100.0, 'gas_rate': 0.0},
+        {'date': '2022-08-02', 'pressure': 99.0, 'gas_rate': -0.1},
+    ])
+    pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-20'), pd.Timestamp('2022-08-02')],
+                                                 'pressure': [108.0, 107.0]})], ignore_index=True)
+    result = run({'x_mode': 'date', 'balance': {'token': 'ok'}}, pres=pres)
+    chart = next(c for c in result.charts if c.id == 'decline-combined')
+    by_name = {s.name: s for s in chart.series}
+    fact = by_name['Давление, факт · 2022']
+    rate = by_name['Закачка, факт · 2022']
+    model = by_name['Р1, баланс · 2022']
+    model_rate = by_name['DOS, баланс · 2022']
+    assert len({fact.group, rate.group, model.group, model_rate.group}) == 4
+    assert (fact.axis, rate.axis, model.axis, model_rate.axis) == ('y', 'y2', 'y', 'y2')
+    assert pd.Timestamp('2000-07-20') in fact.x and pd.Timestamp('2000-08-02') in fact.x
+    assert list(model.y) == [102.0, 100.0, 99.0] and list(model_rate.y) == [100.0]
+    assert by_name['Начало отбора · 2022'].x == [pd.Timestamp('2000-08-01')] * 2
+    assert by_name['Ближайшее давление к началу отбора · 2022'].y == [107.0]
+    assert by_name['Р1 у начала отбора · 2022'].y == [99.0]
+    tail = next(c for c in result.charts if c.id == 'decline-tail')
+    pressure_series = next(s for s in tail.series if s.name == 'сезон 2022')
+    rate_series = next(s for s in tail.series if s.name == 'закачка 2022')
+    assert pressure_series.group != rate_series.group and rate_series.legend
+
+
 def test_neutral_period_pressure_before_withdrawal():
     pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-01')], 'pressure': [108.0]})], ignore_index=True)
     result = run(pres=pres)

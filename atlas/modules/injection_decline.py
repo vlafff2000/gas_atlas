@@ -293,6 +293,8 @@ class InjectionDeclineModule(Module):
                 if saved:
                     balance_dates[r['period']] = saved
         result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None or bool(balance_rows), x_mode)
+        if pressure is not None or balance_rows:
+            result.charts.insert(0, self.combined_chart(rows, x_mode))
         result.tables.append(self.table(rows))
         if any(r['w_start'] is not None for r in rows):
             result.tables.append(self.neutral_table(rows))
@@ -327,7 +329,7 @@ class InjectionDeclineModule(Module):
         frame['date'] = pd.to_datetime(frame['date'], errors='coerce')
         frame = frame.dropna(subset=['date']).sort_values('date')
         for chart in charts:
-            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
+            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral', 'decline-combined'):
                 continue
             for r in seasons:
                 entry = _manual_for(dates, r['period'])
@@ -337,7 +339,8 @@ class InjectionDeclineModule(Module):
                 if season_end < start or (w_start is not None and w_start < season_end):
                     raise ParamError(f'Балансовая модель, сезон {r["period"]}: проверьте порядок дат начала и окончания закачки и начала отбора.')
                 nearest = _nearest_pressure(frame[['date', 'pressure']], w_start)
-                end = max(w_start, nearest[0]) if chart.id == 'decline-neutral' and w_start is not None and nearest else (w_start if chart.id == 'decline-neutral' and w_start is not None else season_end)
+                until_withdrawal = chart.id in ('decline-neutral', 'decline-combined')
+                end = max(w_start, nearest[0]) if until_withdrawal and w_start is not None and nearest else (w_start if until_withdrawal and w_start is not None else season_end)
                 subset = frame[frame['date'].between(start, end)]
                 if chart.id == 'decline-tail':
                     # Отбор той же длины, что и у исходной кривой хвоста.
@@ -345,10 +348,12 @@ class InjectionDeclineModule(Module):
                 fields = [('pressure', 'Р1, баланс', 'y')]
                 if chart.id == 'decline-rate':
                     fields = [('gas_rate', 'DOS, баланс', 'y')]
-                elif chart.id == 'decline-tail':
+                elif chart.id in ('decline-tail', 'decline-combined'):
                     fields.append(('gas_rate', 'DOS, баланс', 'y2'))
                 for field, title, axis in fields:
                     s = subset.dropna(subset=[field])
+                    if field == 'gas_rate' and chart.id == 'decline-combined':
+                        s = s[s['date'] <= season_end]
                     if s.empty:
                         continue
                     origin = season_end if chart.id == 'decline-tail' or (chart.id == 'decline-overlay' and x_mode == 'end') else start
@@ -356,8 +361,9 @@ class InjectionDeclineModule(Module):
                     # Баланс хранит млн м³/сут, график Атласа — тыс. м³/сут.
                     y = s[field].to_numpy(float) * (1000.0 if field == 'gas_rate' else 1.0)
                     chart.series.append(Series(f'{title} · {r["period"]}', x, y, 'line', group=f'{title} · {r["period"]}',
-                                               dashed=True, axis=axis, labels=[f'{d:%d.%m.%Y} · {title}' for d in s['date']]))
-                if chart.id == 'decline-neutral' and w_start is not None and nearest is not None:
+                                               dashed=True, axis=axis, markers=chart.id == 'decline-combined' and field == 'pressure',
+                                               labels=[f'{d:%d.%m.%Y} · {title}' for d in s['date']]))
+                if chart.id in ('decline-neutral', 'decline-combined') and w_start is not None and nearest is not None:
                     d, p = nearest
                     pos = d if x_mode == 'date' else float((d - start).days)
                     chart.series.append(Series(f'Р1 у начала отбора · {r["period"]}', [pos], [p], 'points',
@@ -371,12 +377,24 @@ class InjectionDeclineModule(Module):
                         chart.series.append(Series(f'начало отбора баланс · {r["period"]}', [wx, wx], [lo, hi], 'line',
                                                    group=f'Р1, баланс · {r["period"]}', dashed=True, legend=False,
                                                    labels=[f'Начало отбора по балансу {w_start:%d.%m.%Y}'] * 2))
+                if chart.id == 'decline-combined':
+                    model_pressure = subset.dropna(subset=['pressure'])
+                    for title, event_date, symbol in (('Начало закачки по балансу', start, 'circle'),
+                                                       ('Конец закачки по балансу', season_end, 'square')):
+                        point = _nearest_pressure(model_pressure[['date', 'pressure']], event_date)
+                        if point is None:
+                            continue
+                        date, value = point
+                        pos = date if x_mode == 'date' else float((date - start).days)
+                        chart.series.append(Series(f'{title} · {r["period"]}', [pos], [value], 'points',
+                                                   group=f'Р1, баланс · {r["period"]}', symbol=symbol, legend=False,
+                                                   labels=[f'{title}: {event_date:%d.%m.%Y}; Р1 {value:.1f} на {date:%d.%m.%Y}']))
 
     @staticmethod
     def add_tech_markers(charts: list[Chart], rows: list[dict[str, Any]], x_mode: str) -> None:
         """Технологические даты — отдельные вертикали, не меняющие границы расчёта."""
         for chart in charts:
-            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
+            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral', 'decline-combined'):
                 continue
             vals = [float(v) for s in chart.series if s.axis == 'y' for v in s.y if v is not None and np.isfinite(v)]
             if not vals:
@@ -526,7 +544,7 @@ class InjectionDeclineModule(Module):
             d = r['daily'][r['daily'].index >= r['end'] - pd.Timedelta(days=tail_days - 1)]
             if len(d):
                 tail.series.append(Series(f'закачка {r["period"]}', d.index.to_numpy() if by_date else (d.index - r['end']).days.to_numpy(float), d.to_numpy(float) / 1e3,
-                                          'line', group=r['period'], dashed=True, axis='y2', legend=False,
+                                          'line', group=f'Закачка · {r["period"]}', dashed=True, axis='y2',
                                           labels=[t.strftime('%d.%m.%Y') for t in d.index]))
         out.append(tail)
         pts = [r for r in rows if not pd.isna(r['fall']) and not pd.isna(r['last_mean'])]
@@ -549,6 +567,46 @@ class InjectionDeclineModule(Module):
                                          labels=[f'сезон {r["period"]}: темп {r["last_mean"]:.0f}, спад {r["fall"]:.1f}' for r in pts]))
             out.append(scatter)
         return out
+
+    @staticmethod
+    def combined_chart(rows: list[dict[str, Any]], x_mode: str = 'start') -> Chart:
+        """Закачка и давление до начала отбора: отдельный ряд каждого показателя и сезона."""
+        by_date = x_mode == 'date'
+        chart = Chart('decline-combined', 'Закачка и давление до начала отбора',
+                      Axis('Дата', scale='time') if by_date else Axis('Сутки с начала закачки', 'сут', from_zero=True),
+                      Axis('Давление', P_UNIT), y2=Axis('Закачка', Q_UNIT, from_zero=True))
+        for r in rows:
+            start, period = r['start'], r['period']
+            p = r['chain'] if r['chain'] is not None else r['overlay']
+            group = f'Давление, факт · {period}'
+            if p is not None and not p.empty:
+                x = p.date.to_numpy() if by_date else (p.date - start).dt.days.to_numpy(float)
+                chart.series.append(Series(group, x, p.pressure.to_numpy(float), 'line', group=group, markers=True,
+                                           labels=[f'Замер {d:%d.%m.%Y}' for d in p.date]))
+                lo, hi = float(p.pressure.min()), float(p.pressure.max())
+                if lo == hi: lo, hi = lo - 1, hi + 1
+                for title, date in (('Начало закачки', start), ('Конец закачки', r['end']), ('Начало отбора', r['w_start'])):
+                    if date is None: continue
+                    at = date if by_date else float((date - start).days)
+                    chart.series.append(Series(f'{title} · {period}', [at, at], [lo, hi], 'line',
+                                               group=f'{title} · {period}', dashed=True, legend=False,
+                                               labels=[f'{title}: {date:%d.%m.%Y}'] * 2))
+                for title, point, symbol in (('Максимум давления', r['max_sample'], 'diamond'),
+                                             ('Давление на конец закачки', r['end_sample'], 'square'),
+                                             ('Ближайшее давление к началу отбора', r['near_w'], 'triangle')):
+                    if point is None: continue
+                    date, value = point
+                    at = date if by_date else float((date - start).days)
+                    chart.series.append(Series(f'{title} · {period}', [at], [value], 'points', group=group,
+                                               symbol=symbol, legend=False,
+                                               labels=[f'{title}: {value:.1f}, замер {date:%d.%m.%Y}']))
+            daily = r['daily']
+            if not daily.empty:
+                x = daily.index.to_numpy() if by_date else (daily.index - start).days.to_numpy(float)
+                name = f'Закачка, факт · {period}'
+                chart.series.append(Series(name, x, daily.to_numpy(float) / 1e3, 'line', group=name, axis='y2',
+                                           labels=[f'Закачка {d:%d.%m.%Y}' for d in daily.index]))
+        return chart
 
     @staticmethod
     def neutral_chart(rows: list[dict[str, Any]], x_mode: str = 'start') -> Chart:
