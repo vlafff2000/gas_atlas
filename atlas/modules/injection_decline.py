@@ -27,8 +27,8 @@ AFTER_END_DAYS = 4         # давление на конец закачки: з
 NOTE = ('Сезоны закачки; объём и темп — по суткам с расходом, как в «Сезонных показателях». Давление — абсолютное. '
         'Подсказки: границы сезона — из проекта («Настройки → Расписание периодов» или автоопределение); максимум — наибольший '
         'замер внутри сезона; давление на конец закачки — замер на ближайшую дату после её окончания (1–4 сут), иначе ближайший '
-        'замер в пределах 30 суток. Всё это можно поправить в параметре «Вручную».')
-MANUAL_HELP = ('JSON по сезонам, ключ — название сезона: {"2023": {"start": "2023-04-01", "end": "2023-10-18", "tech_end": "2023-10-15", '
+        'замер в пределах 30 суток. Границы для фактических данных берутся из проекта; даты балансовой модели задаются отдельно.')
+MANUAL_HELP = ('JSON по сезонам, ключ — название сезона: {"2023": {"tech_end": "2023-10-15", '
                '"max_date": "2023-10-12", "last_from": "2023-09-19", "w_start": "2023-11-05", "fit": false}}. Можно задать любые '
                'поля; остальное — автоматически. "w_start" — первый день следующего отбора; "fit": false — не брать сезон в связь.')
 NEUTRAL_COLUMNS = [Column('period', 'Сезон закачки'), Column('end', 'Конец закачки', kind='date'),
@@ -74,12 +74,22 @@ def _date(entry: dict[str, Any], key: str, period: str, fallback: pd.Timestamp |
         raise ParamError(f'«Вручную»: сезон {period}, поле «{key}»: дата не распознана') from None
 
 
+def _nearest_pressure(pressure: pd.DataFrame | None, when: pd.Timestamp | None) -> tuple[pd.Timestamp, float] | None:
+    """Ближайшее давление с любой стороны, при равном расстоянии — более раннее."""
+    if when is None or pressure is None or pressure.empty:
+        return None
+    valid = pressure.dropna(subset=['date', 'pressure']).sort_values('date', kind='stable')
+    if valid.empty:
+        return None
+    row = valid.iloc[int((valid.date - when).abs().argmin())]
+    return row.date, float(row.pressure)
+
+
 def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days: int, manual: dict[str, Any] | None,
             withdrawal_start: pd.Timestamp | None = None) -> dict[str, Any]:
     """Один сезон закачки: суточный ряд, давление, максимум, конец закачки, окно последнего месяца и основания подсказок."""
     entry = _manual_for(manual, row.period)
-    start = _date(entry, 'start', row.period, row.start)
-    end = _date(entry, 'end', row.period, row.end)
+    start, end = row.start, row.end
     tech_end = _date(entry, 'tech_end', row.period, None)
     daily = S._daily(rows_of(df, 'injection', row.period))
     daily = daily[(daily.index >= start) & (daily.index <= end)]
@@ -89,7 +99,7 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
         if pressure is not None else None
     press = shown[shown.date <= end] if shown is not None else None
     basis = []
-    basis.append('граница: вручную' if entry.get('start') or entry.get('end') else 'граница: проект')
+    basis.append('граница: проект')
     max_sample = None
     if press is not None and not press.empty:
         if entry.get('max_date'):
@@ -121,9 +131,11 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
     w_start = _date(entry, 'w_start', row.period, withdrawal_start)
     basis.append('отбор: вручную' if entry.get('w_start') else ('отбор: проект' if w_start is not None else 'следующий отбор не найден'))
     p_w, p_w_date, w_note = _before_withdrawal(pressure, end, w_start)
+    near_w = _nearest_pressure(pressure, w_start)
     if w_note:
         basis.append(w_note)
-    chain = pressure[(pressure.date >= start) & (pressure.date < w_start)].dropna(subset=['pressure']) \
+    chain_end = max(w_start, near_w[0]) if w_start is not None and near_w else w_start
+    chain = pressure[(pressure.date >= start) & (pressure.date <= chain_end)].dropna(subset=['pressure']) \
         if pressure is not None and w_start is not None else None
     last_from = _date(entry, 'last_from', row.period, end - pd.Timedelta(days=last_days - 1))
     if entry.get('last_from'):
@@ -140,7 +152,7 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
         'basis': '; '.join(basis), 'daily': daily, 'press': press, 'shown': shown, 'overlay': overlay, 'max_sample': max_sample, 'end_sample': end_sample,
         'last_from': last_from,
         'in_fit': entry.get('fit', True) is not False,
-        'w_start': w_start, 'neutral_days': (w_start - end).days if w_start is not None else np.nan,
+        'w_start': w_start, 'near_w': near_w, 'neutral_days': (w_start - end).days if w_start is not None else np.nan,
         'p_w': p_w, 'p_w_date': p_w_date,
         'fall_neutral': (p_end - p_w) if p_end is not None and p_w is not None else np.nan,
         'fall_w_max': (pmax - p_w) if pmax is not None and p_w is not None else np.nan, 'chain': chain,
@@ -215,6 +227,7 @@ class InjectionDeclineModule(Module):
                 help='День и месяц совпадают для разных лет. Сезонные показатели относятся к дате конца закачки.'),
             Param('manual', 'Поправки по сезонам', 'json', default=None, section=SECTION_MANUAL, help=MANUAL_HELP),
             Param('balance', 'Результаты балансовой модели', 'json', default=None, section=SECTION_DATA),
+            Param('balance_dates', 'Границы сезонов балансовой модели', 'json', default=None, section=SECTION_DATA),
         ),
     )
 
@@ -266,12 +279,24 @@ class InjectionDeclineModule(Module):
         x_mode = params.get('x_mode') or 'start'
         balance = params.get('balance') or {}
         balance_rows = balance_bridge.get(balance['token']) if balance.get('token') else None
+        balance_dates = dict(params.get('balance_dates') or {})
+        # Даты, сохранённые предыдущей версией, теперь относятся только к балансу.
+        for r in rows:
+            if r['period'] not in balance_dates:
+                old = _manual_for(params.get('manual'), r['period'])
+                saved = {k: old[k] for k in ('start', 'end') if old.get(k)}
+                if saved:
+                    balance_dates[r['period']] = saved
         result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None or bool(balance_rows), x_mode)
         result.tables.append(self.table(rows))
         if any(r['w_start'] is not None for r in rows):
             result.tables.append(self.neutral_table(rows))
         if pressure is not None and any(r['chain'] is not None and not r['chain'].empty for r in rows):
             result.charts.insert(0, self.neutral_chart(rows, x_mode))
+        elif balance_rows and any(_date(_manual_for(balance_dates, r['period']), 'w_start', r['period'], r['w_start']) is not None for r in rows):
+            result.charts.insert(0, Chart('decline-neutral', 'Нейтральный период: давление от начала закачки до начала отбора',
+                                          Axis('Дата', scale='time') if x_mode == 'date' else Axis('Сутки с начала закачки', 'сут', from_zero=True),
+                                          Axis('Давление', P_UNIT)))
         if fit is not None and fit['slope'] > 0:
             result.charts.append(self.hold_chart(rows, fit, x_mode))
             result.tables.append(self.hold_table(rows))
@@ -279,7 +304,7 @@ class InjectionDeclineModule(Module):
             if balance_rows is None:
                 result.notes.append(Note('Результаты балансовой модели недоступны: загрузите их заново.', 'warning'))
             else:
-                self.add_balance_series(result.charts, rows, balance_rows, x_mode, int(params.get('tail_days') or 45))
+                self.add_balance_series(result.charts, rows, balance_rows, x_mode, int(params.get('tail_days') or 45), balance_dates)
                 result.notes.append(Note('Балансовая модель: DOS — суточный расход, Р1 — давление эксплуатационной зоны.'))
         self.add_tech_markers(result.charts, rows, x_mode)
         if x_mode == 'date':
@@ -290,7 +315,7 @@ class InjectionDeclineModule(Module):
         return result
 
     @staticmethod
-    def add_balance_series(charts: list[Chart], seasons: list[dict[str, Any]], values: list[dict], x_mode: str, tail_days: int) -> None:
+    def add_balance_series(charts: list[Chart], seasons: list[dict[str, Any]], values: list[dict], x_mode: str, tail_days: int, dates: dict) -> None:
         frame = pd.DataFrame(values)
         if frame.empty:
             return
@@ -300,12 +325,18 @@ class InjectionDeclineModule(Module):
             if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
                 continue
             for r in seasons:
-                # Для графика нейтрального периода берём также дни до начала отбора.
-                end = r['w_start'] if chart.id == 'decline-neutral' and r['w_start'] is not None else r['end']
-                subset = frame[frame['date'].between(r['start'], end)]
+                entry = _manual_for(dates, r['period'])
+                start = _date(entry, 'start', r['period'], r['start'])
+                season_end = _date(entry, 'end', r['period'], r['end'])
+                w_start = _date(entry, 'w_start', r['period'], r['w_start'])
+                if season_end < start or (w_start is not None and w_start < season_end):
+                    raise ParamError(f'Балансовая модель, сезон {r["period"]}: проверьте порядок дат начала и окончания закачки и начала отбора.')
+                nearest = _nearest_pressure(frame[['date', 'pressure']], w_start)
+                end = max(w_start, nearest[0]) if chart.id == 'decline-neutral' and w_start is not None and nearest else (w_start if chart.id == 'decline-neutral' and w_start is not None else season_end)
+                subset = frame[frame['date'].between(start, end)]
                 if chart.id == 'decline-tail':
                     # Отбор той же длины, что и у исходной кривой хвоста.
-                    subset = subset[subset['date'] >= r['end'] - pd.Timedelta(days=tail_days - 1)]
+                    subset = subset[subset['date'] >= season_end - pd.Timedelta(days=tail_days - 1)]
                 fields = [('pressure', 'Р1, баланс', 'y')]
                 if chart.id == 'decline-rate':
                     fields = [('gas_rate', 'DOS, баланс', 'y')]
@@ -315,12 +346,26 @@ class InjectionDeclineModule(Module):
                     s = subset.dropna(subset=[field])
                     if s.empty:
                         continue
-                    origin = r['end'] if chart.id == 'decline-tail' or (chart.id == 'decline-overlay' and x_mode == 'end') else r['start']
+                    origin = season_end if chart.id == 'decline-tail' or (chart.id == 'decline-overlay' and x_mode == 'end') else start
                     x = s['date'].to_numpy() if x_mode == 'date' else (s['date'] - origin).dt.days.to_numpy(float)
                     # Баланс хранит млн м³/сут, график Атласа — тыс. м³/сут.
                     y = s[field].to_numpy(float) * (1000.0 if field == 'gas_rate' else 1.0)
                     chart.series.append(Series(f'{title} · {r["period"]}', x, y, 'line', group=f'{title} · {r["period"]}',
                                                dashed=True, axis=axis, labels=[f'{d:%d.%m.%Y} · {title}' for d in s['date']]))
+                if chart.id == 'decline-neutral' and w_start is not None and nearest is not None:
+                    d, p = nearest
+                    pos = d if x_mode == 'date' else float((d - start).days)
+                    chart.series.append(Series(f'Р1 у начала отбора · {r["period"]}', [pos], [p], 'points',
+                                               group=f'Р1, баланс · {r["period"]}', symbol='diamond',
+                                               labels=[f'Начало отбора {w_start:%d.%m.%Y}; ближайшее Р1 {p:.1f} на {d:%d.%m.%Y}']))
+                    wx = w_start if x_mode == 'date' else float((w_start - start).days)
+                    pvals = subset['pressure'].dropna()
+                    if len(pvals):
+                        lo, hi = float(pvals.min()), float(pvals.max())
+                        if lo == hi: lo, hi = lo - 1, hi + 1
+                        chart.series.append(Series(f'начало отбора баланс · {r["period"]}', [wx, wx], [lo, hi], 'line',
+                                                   group=f'Р1, баланс · {r["period"]}', dashed=True, legend=False,
+                                                   labels=[f'Начало отбора по балансу {w_start:%d.%m.%Y}'] * 2))
 
     @staticmethod
     def add_tech_markers(charts: list[Chart], rows: list[dict[str, Any]], x_mode: str) -> None:
@@ -522,6 +567,12 @@ class InjectionDeclineModule(Module):
                 chart.series.append(Series(f'до отбора {r["period"]}', [r['p_w_date'] if x_mode == 'date' else float((r['p_w_date'] - start).days)], [r['p_w']], 'points',
                                            group=r['period'], symbol='diamond', legend=False,
                                            labels=[f'Давление до отбора {r["p_w_date"]:%d.%m.%Y}: {r["p_w"]:.1f}']))
+            if r['near_w'] is not None:
+                d, p = r['near_w']
+                chart.series.append(Series(f'ближайшее давление к началу отбора {r["period"]}',
+                                           [d if x_mode == 'date' else float((d - start).days)], [p], 'points',
+                                           group=r['period'], symbol='triangle', legend=False,
+                                           labels=[f'Начало отбора {r["w_start"]:%d.%m.%Y}; ближайший замер {d:%d.%m.%Y}: {p:.1f}']))
         return chart
 
     @staticmethod
