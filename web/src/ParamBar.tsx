@@ -151,31 +151,50 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
       ))}
       {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} onBalance={v => set('balance_dates', v)} />}
       {spec.id === 'injection-decline' && <BalancePanel values={values} onChange={v => set('balance', v)} />}
-      {['balance-model', 'balance-comparison'].includes(spec.id) && <BalanceAccess values={values} onChange={v => set('access', v)} />}
+      {spec.id === 'balance-model' && <BalanceScenarios project={project} values={values} onChange={v => set('scenarios', v)} />}
       </div>
     </div>
   )
 }
 
-function BalanceAccess({ values, onChange }: { values: Params; onChange: (v: Record<string, unknown> | null) => void }) {
-  const [password, setPassword] = useState('')
-  const [confirmation, setConfirmation] = useState('')
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const active = !!(values.access as { token?: string } | undefined)?.token
-  const unlock = async () => {
-    setBusy(true); setMessage('')
-    try { const result = await api.balanceUnlock(password, confirmation); setPassword(''); setConfirmation(''); onChange({ token: result.token }); setMessage('Доступ открыт на восемь часов.') }
-    catch (e) { setMessage((e as Error).message) }
-    finally { setBusy(false) }
-  }
-  return <fieldset className="param-section"><span className="param-title">Доступ к модели</span><div className="param-fields">
-    <label className="field"><span className="field-label">Пароль модели</span><input type="password" value={password} autoComplete="off" onChange={e => setPassword(e.target.value)} /></label>
-    <label className="field"><span className="field-label">Повтор пароля при первом входе</span><input type="password" value={confirmation} autoComplete="off" onChange={e => setConfirmation(e.target.value)} /></label>
-    <button type="button" disabled={busy || !password} onClick={unlock}>Открыть доступ</button>
-    {active && <button type="button" onClick={() => { const token = (values.access as { token: string }).token; api.balanceLock(token).catch(() => undefined).finally(() => onChange(null)) }}>Закрыть модель</button>}
-    {message && <span role="status">{message}</span>}
-    <span>Используется пароль отдельной балансовой модели; при первом входе задайте его и повторите.</span>
+type Transfer = { from?: string; to?: string; volume?: string }
+type BalanceScenario = { name?: string; daily_text?: string; season?: string; factor?: string; from?: string; to?: string; transfers?: Transfer[] }
+
+function BalanceScenarios({ project, values, onChange }: { project: string; values: Params; onChange: (v: BalanceScenario[]) => void }) {
+  const [seasons, setSeasons] = useState<string[]>([])
+  useEffect(() => {
+    const ctrl = new AbortController()
+    api.paramOptions('balance-model', project, 'season_options', {}, ctrl.signal).then(setSeasons)
+      .catch(e => { if ((e as Error).name !== 'AbortError') setSeasons([]) })
+    return () => ctrl.abort()
+  }, [project])
+  const scenarios = (Array.isArray(values.scenarios) ? values.scenarios : []) as BalanceScenario[]
+  const change = (i: number, patch: Partial<BalanceScenario>) => onChange(scenarios.map((v, j) => i === j ? { ...v, ...patch } : v))
+  const editTransfer = (i: number, j: number, patch: Partial<Transfer>) => change(i, { transfers: (scenarios[i].transfers ?? []).map((t, k) => k === j ? { ...t, ...patch } : t) })
+  return <fieldset className="param-section"><span className="param-title">Варианты расчёта</span><div>
+    <p>Каждый вариант создаётся от базового режима. Порядок: свои суточные расходы, коэффициент, переносы между месяцами.</p>
+    {scenarios.map((v, i) => <details key={i} open className="param-section"><summary>{v.name || `Вариант ${i + 1}`}</summary><div>
+      <div className="param-fields">
+        <label className="field"><span className="field-label">Название</span><input value={v.name ?? ''} onChange={e => change(i, { name: e.target.value })} /></label>
+        <label className="field"><span className="field-label">Сезон для коэффициента</span><select value={v.season ?? ''} onChange={e => change(i, { season: e.target.value })}><option value="">Все сезоны</option>{seasons.map(s => <option key={s}>{s}</option>)}</select></label>
+        <label className="field"><span className="field-label">Коэффициент суточного расхода</span><input type="number" min="0" step="0.01" value={v.factor ?? '1'} onChange={e => change(i, { factor: e.target.value })} /></label>
+        <label className="field"><span className="field-label">Дополнительно: с даты</span><input type="date" value={v.from ?? ''} onChange={e => change(i, { from: e.target.value })} /></label>
+        <label className="field"><span className="field-label">По дату включительно</span><input type="date" value={v.to ?? ''} onChange={e => change(i, { to: e.target.value })} /></label>
+      </div>
+      <label className="field"><span className="field-label">Свои суточные расходы: дата и расход, по одной строке</span>
+        <textarea rows={4} value={v.daily_text ?? ''} onChange={e => change(i, { daily_text: e.target.value })} placeholder={'01.10.2026\t1,25\n02.10.2026\t-0,8'} /></label>
+      <p>млн м³/сут: закачка со знаком «+», отбор — «−». Можно вставить два столбца из Excel. Для новых дат нужны все дни подряд.</p>
+      {(v.transfers ?? []).map((t, j) => <div className="param-fields" key={j}>
+        <label className="field"><span className="field-label">Из месяца</span><input type="month" value={t.from ?? ''} onChange={e => editTransfer(i, j, { from: e.target.value })} /></label>
+        <label className="field"><span className="field-label">В месяц</span><input type="month" value={t.to ?? ''} onChange={e => editTransfer(i, j, { to: e.target.value })} /></label>
+        <label className="field"><span className="field-label">Объём, млн м³</span><input type="number" min="0" step="any" value={t.volume ?? ''} onChange={e => editTransfer(i, j, { volume: e.target.value })} /></label>
+        <button type="button" onClick={() => change(i, { transfers: (v.transfers ?? []).filter((_, k) => k !== j) })}>Удалить перенос</button>
+      </div>)}
+      <div className="param-fields"><button type="button" onClick={() => change(i, { transfers: [...(v.transfers ?? []), {}] })}>Добавить перенос между месяцами</button>
+        <button type="button" onClick={() => onChange(scenarios.filter((_, j) => i !== j))}>Удалить вариант</button></div>
+      <p>Перенос сохраняет общий объём. Месяцы должны относиться к одному режиму; в пустом целевом месяце объём распределится по доступным дням.</p>
+    </div></details>)}
+    <button type="button" disabled={scenarios.length >= 20} onClick={() => onChange([...scenarios, { name: `Вариант ${scenarios.length + 1}`, factor: '1' }])}>Добавить вариант</button>
   </div></fieldset>
 }
 
@@ -204,19 +223,17 @@ function TechEndDates({ project, spec, values, onChange, onBalance }: { project:
 }
 
 function BalancePanel({ values, onChange }: { values: Params; onChange: (v: Record<string, unknown> | null) => void }) {
-  const [password, setPassword] = useState('')
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const active = !!(values.balance as { token?: string } | undefined)?.token
   const load = async () => {
     setBusy(true); setMessage('')
-    try { const result = await api.balanceLoad(password); setPassword(''); onChange({ token: result.token }); setMessage(`Получено записей: ${result.count}`) }
+    try { const result = await api.balanceLoad(''); onChange({ token: result.token }); setMessage(`Получено записей: ${result.count}`) }
     catch (e) { setMessage((e as Error).message) }
     finally { setBusy(false) }
   }
   return <fieldset className="param-section"><span className="param-title">Балансовая модель</span><div className="param-fields">
-    <label className="field"><span className="field-label">Пароль балансовой модели</span><input type="password" value={password} autoComplete="off" onChange={e => setPassword(e.target.value)} /></label>
-    <button type="button" disabled={busy || !password} onClick={load}>Загрузить DOS и Р1</button>
+    <button type="button" disabled={busy} onClick={load}>Загрузить DOS и Р1</button>
     {active && <button type="button" onClick={() => { onChange(null); setMessage('') }}>Убрать с графиков</button>}
     {message && <span role="status">{message}</span>}
     <span>Откройте балансовую модель в ПХГ-хабе и загрузите книгу. После нового расчёта обновите данные этой кнопкой.</span>

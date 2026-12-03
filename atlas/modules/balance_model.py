@@ -8,8 +8,8 @@ import pandas as pd
 from openpyxl.utils.exceptions import InvalidFileException
 
 from atlas.balance_model import calculate
-from atlas.balance_model.access import allowed
 from atlas.balance_model.inputs import apply_monthly_plan, build_daily
+from atlas.balance_model.scenarios import apply_scenario
 from atlas.balance_model.workbook import read_case
 from atlas.contract import Axis, Chart, Column, Data, Module, ModuleSpec, Note, Param, ParamError, Result, Series, Table
 from atlas.domain import DatasetKind
@@ -47,10 +47,16 @@ class BalanceModelModule(Module):
                       needs=(GAS,), optional=(SURVEY, PLAN, PROD), auto_run=False,
                       params=(Param('workbook', 'Исходная настроенная книга модели', 'file', default='', extensions='xlsm xlsx', section='Исходные данные'),
                               Param('access', 'Доступ', 'json', default=None, section='Исходные данные'),
+                              Param('scenarios', 'Варианты', 'json', default=[], section='Варианты'),
+                              Param('season_options', 'Сезоны вариантов', 'json', default=None, dynamic=True, section='Варианты'),
                               Param('plan_seasons', 'Сезоны по техкарте', 'multi', default=[], dynamic=True, empty='все по факту', section='Режим расчёта',
                                     help='В выбранных сезонах расход берётся из месячного плана по группам; в остальных — из БД учёта.')))
 
     def options(self, name: str, data: Data, params: dict) -> list[str]:
+        if name == 'season_options':
+            if PROD not in data: return []
+            p = data[PROD]
+            return sorted(set(p.kind.map({'injection': 'Закачка', 'withdrawal': 'Отбор'}).fillna(p.kind) + ' · ' + p.period.astype(str)))
         if name == 'plan_seasons':
             if PROD not in data or PLAN not in data:
                 return []
@@ -62,10 +68,6 @@ class BalanceModelModule(Module):
 
     def run(self, data: Data, params: dict) -> Result:
         result = Result()
-        access = params.get('access')
-        if not allowed(access.get('token', '') if isinstance(access, dict) else ''):
-            result.notes.append(Note('Для работы с балансовой моделью введите пароль.', 'warning'))
-            return result
         path = str(params.get('workbook') or '').strip()
         if not path:
             result.notes.append(Note('Выберите исходную настроенную книгу балансовой модели.', 'warning'))
@@ -80,6 +82,25 @@ class BalanceModelModule(Module):
             gas = apply_monthly_plan(data[GAS], prod, plan, data.settings, params.get('plan_seasons') or [])
             daily = build_daily(initial, original, gas, inner, whole)
             values = calculate(calibration, initial, daily)
+            configs = params.get('scenarios') or []
+            if not isinstance(configs, list) or len(configs) > 20:
+                raise ValueError('Можно рассчитать не более 20 вариантов')
+            alternatives = []
+            names = set()
+            for i, config in enumerate(configs, 1):
+                if not isinstance(config, dict): raise ValueError(f'Вариант {i}: неверные параметры')
+                name = str(config.get('name') or f'Вариант {i}').strip()
+                if not name or name in names: raise ValueError('Названия вариантов должны быть непустыми и различаться')
+                names.add(name)
+                try:
+                    variant = calculate(calibration, initial, apply_scenario(daily, config, data.settings))
+                except ValueError as exc:
+                    raise ValueError(f'{name}: {exc}') from exc
+                v = pd.DataFrame([asdict(x) for x in variant]); v['date'] = pd.to_datetime(v.date)
+                v['pore_volume'] = v.inner_pore_volume + v.outer_pore_volume
+                v['z_inner'] = v.inner_pressure.map(calibration.z)
+                v['z_outer'] = v.outer_pressure.map(calibration.z)
+                alternatives.append((name, v))
         except (ValueError, OSError, KeyError, BadZipFile, InvalidFileException) as exc:
             raise ParamError(f'Балансовая модель: {exc}') from exc
         rows = pd.DataFrame([asdict(v) for v in values])
@@ -109,6 +130,20 @@ class BalanceModelModule(Module):
                         ('z_fact', 'По фактическому давлению', 'points')]),
             line_chart('balance-rate', 'Суточный расход газа', 'млн м³/сут', rows, [('gas_rate', 'Режим расчёта', 'line')]),
         ]
+        for name, variant in alternatives:
+            for chart, fields in zip(result.charts, [
+                [('inner_pressure', '')], [('object_pressure', '')],
+                [('pore_volume', ' · всего'), ('inner_pore_volume', ' · эксплуатационная зона'), ('outer_pore_volume', ' · внешняя зона')],
+                [('gas_inventory', ' · всего'), ('inner_gas', ' · эксплуатационная зона'), ('outer_gas', ' · внешняя зона')],
+                [('z_inner', ' · эксплуатационная зона'), ('z_outer', ' · внешняя зона')], [('gas_rate', '')],
+            ]):
+                for key, suffix in fields:
+                    values_v = variant.dropna(subset=[key])
+                    label = f'Вариант · {name}' + suffix
+                    chart.series.append(Series(label, values_v.date.tolist(), values_v[key].tolist(), 'line', group=label))
+        if alternatives:
+            result.notes.append(Note('Варианты независимы. Порядок изменений: свои суточные расходы, коэффициент, переносы между месяцами. '
+                                     'Перенос сохраняет общий объём и пропорции суточных расходов внутри каждого месяца.'))
         # Лист Z исходной книги: P/Z от накопленного по сезону объёма газа.
         for kind, mode, positive in (('Закачка', 'injection', True), ('Отбор', 'withdrawal', False)):
             rate = rows.gas_rate.fillna(0)
@@ -117,8 +152,6 @@ class BalanceModelModule(Module):
                       Axis('Накопленный объём', 'млн м³', from_zero=True), Axis('P/Z', 'кгс/см²'))
             from atlas.engine.modules.production import periods_for
             selected = rows[mask].copy()
-            if selected.empty:
-                continue
             selected['kind'] = mode
             selected['q'] = selected.gas_rate.abs() * 1e6
             selected = periods_for(selected, data.settings)
@@ -132,6 +165,16 @@ class BalanceModelModule(Module):
                     c.series.append(Series(f'{kind} · {period} · факт', qty.loc[fact.index].tolist(),
                                            (fact.inner_pressure_fact / fact.z_fact).tolist(), 'points',
                                            labels=[f'{d:%d.%m.%Y}' for d in fact.date]))
+            for name, variant in alternatives:
+                subset = variant[variant.gas_rate.fillna(0).gt(0) if positive else variant.gas_rate.fillna(0).lt(0)].copy()
+                if subset.empty: continue
+                subset['kind'] = mode
+                subset['q'] = subset.gas_rate.abs() * 1e6
+                subset = periods_for(subset, data.settings)
+                for period, group in subset.groupby('period', sort=False):
+                    c.series.append(Series(f'Вариант · {name} · {period}', group.gas_rate.abs().cumsum().tolist(),
+                                           (group.inner_pressure / group.z_inner).tolist(), 'line',
+                                           labels=[f'{d:%d.%m.%Y}' for d in group.date]))
             if c.series:
                 result.charts.append(c)
         columns = [('date', 'Дата', '', 'date'), ('gas_rate', 'Расход газа', 'млн м³/сут', 'number'),
@@ -144,4 +187,21 @@ class BalanceModelModule(Module):
                    ('z_outer', 'Z внешней зоны', '', 'number')]
         result.tables.append(Table('balance-results', 'Результаты расчёта', rows[[c[0] for c in columns]],
                                    [Column(k, label, unit, 3 if kind == 'number' else None, kind) for k, label, unit, kind in columns]))
+        for i, (name, variant) in enumerate(alternatives, 1):
+            result.tables.append(Table(f'balance-results-variant-{i}', f'Результаты: {name}', variant[[c[0] for c in columns]],
+                                       [Column(k, label, unit, 3 if kind == 'number' else None, kind) for k, label, unit, kind in columns]))
+            def monthly(frame):
+                subset = frame.dropna(subset=['gas_rate']).copy()
+                subset['month'] = subset.date.dt.to_period('M').dt.to_timestamp()
+                subset['kind'] = np.where(subset.gas_rate > 0, 'Закачка', np.where(subset.gas_rate < 0, 'Отбор', 'Простой'))
+                subset['volume'] = subset.gas_rate.abs()
+                return subset.groupby(['month', 'kind'], as_index=False).volume.sum()
+            months = monthly(rows).rename(columns={'volume': 'base'}).merge(
+                monthly(variant).rename(columns={'volume': 'variant'}), on=['month', 'kind'], how='outer').sort_values(['month', 'kind'])
+            months['delta'] = months.variant - months.base
+            result.tables.append(Table(f'balance-months-variant-{i}', f'Объёмы по месяцам: {name}', months,
+                                       [Column('month', 'Месяц', kind='date'), Column('kind', 'Режим'),
+                                        Column('base', 'Базовый объём', 'млн м³', 3, 'number'),
+                                        Column('variant', 'Объём варианта', 'млн м³', 3, 'number'),
+                                        Column('delta', 'Изменение', 'млн м³', 3, 'number')]))
         return result
