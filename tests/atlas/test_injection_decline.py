@@ -339,6 +339,10 @@ def test_combined_chart_separates_series_and_continues_pressure_to_withdrawal(mo
     assert by_name['Начало отбора · 2022'].x == [pd.Timestamp('2000-08-01')] * 2
     assert by_name['Ближайшее давление к началу отбора · 2022'].y == [107.0]
     assert by_name['Р1 у начала отбора · 2022'].y == [99.0]
+    for chart_id in ('decline-neutral', 'decline-combined'):
+        series = next(c for c in result.charts if c.id == chart_id).series
+        assert not any(s.name.startswith('начало отбора баланс · ') for s in series)
+        assert next(s for s in series if s.name == 'Р1, баланс · 2022').kind == 'line'
     tail = next(c for c in result.charts if c.id == 'decline-tail')
     pressure_series = next(s for s in tail.series if s.name == 'сезон 2022')
     rate_series = next(s for s in tail.series if s.name == 'закачка 2022')
