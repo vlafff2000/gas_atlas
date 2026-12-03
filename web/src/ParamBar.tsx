@@ -151,9 +151,32 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
       ))}
       {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} onBalance={v => set('balance_dates', v)} />}
       {spec.id === 'injection-decline' && <BalancePanel values={values} onChange={v => set('balance', v)} />}
+      {['balance-model', 'balance-comparison'].includes(spec.id) && <BalanceAccess values={values} onChange={v => set('access', v)} />}
       </div>
     </div>
   )
+}
+
+function BalanceAccess({ values, onChange }: { values: Params; onChange: (v: Record<string, unknown> | null) => void }) {
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const active = !!(values.access as { token?: string } | undefined)?.token
+  const unlock = async () => {
+    setBusy(true); setMessage('')
+    try { const result = await api.balanceUnlock(password, confirmation); setPassword(''); setConfirmation(''); onChange({ token: result.token }); setMessage('Доступ открыт на восемь часов.') }
+    catch (e) { setMessage((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <fieldset className="param-section"><span className="param-title">Доступ к модели</span><div className="param-fields">
+    <label className="field"><span className="field-label">Пароль модели</span><input type="password" value={password} autoComplete="off" onChange={e => setPassword(e.target.value)} /></label>
+    <label className="field"><span className="field-label">Повтор пароля при первом входе</span><input type="password" value={confirmation} autoComplete="off" onChange={e => setConfirmation(e.target.value)} /></label>
+    <button type="button" disabled={busy || !password} onClick={unlock}>Открыть доступ</button>
+    {active && <button type="button" onClick={() => { const token = (values.access as { token: string }).token; api.balanceLock(token).catch(() => undefined).finally(() => onChange(null)) }}>Закрыть модель</button>}
+    {message && <span role="status">{message}</span>}
+    <span>Используется пароль отдельной балансовой модели; при первом входе задайте его и повторите.</span>
+  </div></fieldset>
 }
 
 /** Дата технологического конца задаётся отдельно для каждого выбранного сезона. */
