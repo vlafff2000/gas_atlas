@@ -122,13 +122,26 @@ def create_app(projects: Projects | None = None) -> Starlette:
         params = module.spec.coerce(raw_params)
         data = projects.select(pid, module.spec.needs, module.spec.optional, flt)
         key = (module.spec.id, pid, data.revision, json.dumps([params, flt], sort_keys=True, ensure_ascii=False, default=str), full)
-        cached = results.get(key)
+        protected = module.spec.id in ('balance-model', 'balance-comparison')
+        access_ok = True
+        if protected:
+            from .balance_model.access import allowed
+            access = params.get('access')
+            access_ok = allowed(access.get('token', '') if isinstance(access, dict) else '')
+            try:
+                st = Path(params.get('workbook') or '').stat()
+                key += (st.st_mtime_ns, st.st_size)
+            except OSError:
+                key += (None, None)
+        # Повторный запрос после закрытия или истечения пароля не должен получить данные из кэша.
+        cached = results.get(key) if access_ok else None
         if cached is None:
             started = time.perf_counter()
             with thinning.full_resolution() if full else nullcontext():
                 result: Result = legend_empty.apply(group_paint.paint(season_format.relabel(module.run(data, params), season_format.format_of(data.settings))))
             cached = (result, round((time.perf_counter() - started) * 1000, 1))
-            results.put(key, cached)
+            if access_ok:
+                results.put(key, cached)
         shown = axis_auto.apply(legend_order.apply(cached[0], legend_order.mode_of(data.settings)))      # круглые границы шкалы Y там, где их никто не задал
         if styled:
             shown = chart_style.apply_store(shown, data.settings, module.spec.id)      # оформление проекта: тема и тип графика
@@ -152,6 +165,15 @@ def create_app(projects: Projects | None = None) -> Starlette:
     def balance_load(request, body):
         token, count = balance_bridge.load(body.get('password'))
         return {'token': token, 'count': count}
+
+    def balance_unlock(request, body):
+        from .balance_model.access import unlock
+        return {'token': unlock(body.get('password'), body.get('confirmation'))}
+
+    def balance_lock(request, body):
+        from .balance_model.access import lock
+        lock(body.get('token'))
+        return {'ok': True}
 
     def list_modules(request, body):
         return [m.spec.to_json() for m in registry.modules().values()]
@@ -387,6 +409,8 @@ def create_app(projects: Projects | None = None) -> Starlette:
         second_window.route(),
         Route('/api/health', E(health)),
         Route('/api/balance/load', E(balance_load), methods=['POST']),
+        Route('/api/balance/unlock', E(balance_unlock), methods=['POST']),
+        Route('/api/balance/lock', E(balance_lock), methods=['POST']),
         Route('/api/resources', E(resources_info)),
         Route('/api/modules', E(list_modules)),
         Route('/api/modules/{mid}/run', E(run), methods=['POST']),
