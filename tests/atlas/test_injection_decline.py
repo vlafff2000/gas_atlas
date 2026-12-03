@@ -192,6 +192,42 @@ def test_common_calendar_preserves_leap_day_and_breaks_at_year_boundary():
     assert c.series[0].y == [1, None, 2, 3]
 
 
+def test_balance_rows_are_added_to_temporal_graphs_with_unit_conversion(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [
+        {'date': '2022-05-01', 'pressure': 100.0, 'gas_rate': 0.125},
+        {'date': '2022-06-20', 'pressure': 110.0, 'gas_rate': 0.25},
+        {'date': '2022-07-01', 'pressure': 111.0, 'gas_rate': 0.0},
+    ])
+    result = run({'x_mode': 'date', 'balance': {'token': 'authorized'}, 'manual': {'2022': {'start': '2022-05-01', 'end': '2022-06-29'}}})
+    charts = {c.id: c for c in result.charts}
+    p = next(s for s in charts['decline-overlay'].series if s.name == 'Р1, баланс · 2022')
+    assert p.y == [100.0, 110.0]
+    assert p.x[1] == pd.Timestamp('2000-06-20') and '20.06.2022' in p.labels[1]
+    q = next(s for s in charts['decline-rate'].series if s.name == 'DOS, баланс · 2022')
+    assert q.y == [125.0, 250.0]
+    tail_q = next(s for s in charts['decline-tail'].series if s.name == 'DOS, баланс · 2022')
+    assert tail_q.axis == 'y2' and tail_q.y == [250.0]
+    neutral = next(s for s in charts['decline-neutral'].series if s.name == 'Р1, баланс · 2022')
+    assert neutral.y == [100.0, 110.0, 111.0]
+
+
+def test_expired_balance_token_prompts_reload(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: None)
+    result = run({'balance': {'token': 'expired'}})
+    assert any('загрузите их заново' in n.text for n in result.notes)
+
+
+def test_balance_pressure_is_available_without_survey_database(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [{'date': '2022-05-01', 'pressure': 100.0, 'gas_rate': 0.125}])
+    data = Data({PROD: production()})
+    result = InjectionDeclineModule().run(data, {'x_mode': 'date', 'balance': {'token': 'ok'}})
+    overlay = next(c for c in result.charts if c.id == 'decline-overlay')
+    assert next(s for s in overlay.series if s.name == 'Р1, баланс · 2022').y == [100.0]
+
+
 def test_neutral_period_pressure_before_withdrawal():
     pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-01')], 'pressure': [108.0]})], ignore_index=True)
     result = run(pres=pres)

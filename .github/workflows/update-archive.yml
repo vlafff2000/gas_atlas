@@ -75,7 +75,7 @@ jobs:
           # записи-каталоги выше site-packages (python/lib, python/lib/python3.13) допустимы
           bad = [n for n in names if (n.startswith('python/') and not n.startswith(site) and not site.startswith(n.rstrip('/') + '/')) or n.split('/')[0] in ('Проект', 'storage', 'logs', '.pxg') or n.endswith(('history.sqlite', 'import_profiles.json', 'well_presets.json'))]
           assert not bad, bad[:10]
-          for need in ('pxg_hub/hub.py', 'ОБНОВЛЕНИЕ.txt', 'LIBS_ADDED.txt'):
+          for need in ('pxg_hub/hub.py', 'apps/balance_model/balance_model/__main__.py', 'apps/balance_model/balance_model/service.py', 'ОБНОВЛЕНИЕ.txt', 'LIBS_ADDED.txt'):
               assert need in names, need
           print(len(names), 'записей; новые библиотеки:', sum(n.startswith(site) and n.endswith('.dist-info/METADATA') for n in names))
           PYEOF

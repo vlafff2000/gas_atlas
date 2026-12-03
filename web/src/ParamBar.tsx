@@ -150,6 +150,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
         </fieldset>
       ))}
       {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} />}
+      {spec.id === 'injection-decline' && <BalancePanel values={values} onChange={v => set('balance', v)} />}
       </div>
     </div>
   )
@@ -168,14 +169,34 @@ function TechEndDates({ project, spec, values, onChange }: { project: string; sp
   const shown = selected.length ? seasons.filter(s => selected.includes(s)) : seasons.slice(-Number(values.seasons || 5))
   const manual = (values.manual && typeof values.manual === 'object' ? values.manual : {}) as Record<string, Record<string, unknown>>
   if (!shown.length) return null
-  return <fieldset className="param-section"><span className="param-title">Конец по технологическому режиму</span>
-    <div className="param-fields">{shown.map(season => <label className="field" key={season}>
-      <span className="field-label">Сезон {season}</span>
-      <input type="date" aria-label={`Конец по технологическому режиму, сезон ${season}`}
-        value={typeof manual[season]?.tech_end === 'string' ? String(manual[season].tech_end) : ''}
-        onChange={e => { const entry = { ...manual[season] }; if (e.target.value) entry.tech_end = e.target.value; else delete entry.tech_end
+  return <fieldset className="param-section"><span className="param-title">Границы сезонов и технологический режим</span>
+    <div className="param-fields">{shown.flatMap(season => ([['start', 'Начало'], ['end', 'Конец'], ['tech_end', 'Конец по технологическому режиму']] as const).map(([key, title]) => <label className="field" key={season + key}>
+      <span className="field-label">{title} · {season}</span>
+      <input type="date" aria-label={`${title}, сезон ${season}`}
+        value={typeof manual[season]?.[key] === 'string' ? String(manual[season][key]) : ''}
+        onChange={e => { const entry = { ...manual[season] }; if (e.target.value) entry[key] = e.target.value; else delete entry[key]
           onChange({ ...manual, [season]: entry }) }} />
-    </label>)}</div></fieldset>
+    </label>))}</div></fieldset>
+}
+
+function BalancePanel({ values, onChange }: { values: Params; onChange: (v: Record<string, unknown> | null) => void }) {
+  const [password, setPassword] = useState('')
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const active = !!(values.balance as { token?: string } | undefined)?.token
+  const load = async () => {
+    setBusy(true); setMessage('')
+    try { const result = await api.balanceLoad(password); setPassword(''); onChange({ token: result.token }); setMessage(`Получено записей: ${result.count}`) }
+    catch (e) { setMessage((e as Error).message) }
+    finally { setBusy(false) }
+  }
+  return <fieldset className="param-section"><span className="param-title">Балансовая модель</span><div className="param-fields">
+    <label className="field"><span className="field-label">Пароль балансовой модели</span><input type="password" value={password} autoComplete="off" onChange={e => setPassword(e.target.value)} /></label>
+    <button type="button" disabled={busy || !password} onClick={load}>Загрузить DOS и Р1</button>
+    {active && <button type="button" onClick={() => { onChange(null); setMessage('') }}>Убрать с графиков</button>}
+    {message && <span role="status">{message}</span>}
+    <span>Откройте балансовую модель в ПХГ-хабе и загрузите книгу. После нового расчёта обновите данные этой кнопкой.</span>
+  </div></fieldset>
 }
 
 /** Одиночный выбор, варианты которого считает модуль (скважина ЭЛПРО при выбранном режиме). */

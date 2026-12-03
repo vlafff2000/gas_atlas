@@ -26,7 +26,7 @@ from . import second_window
 from . import api_builder, api_corrected, api_export, api_projects, export_any, export_charts, group_colors, group_paint, legend_empty
 from .contract import DataRangeError, MissingData, ParamError, Result, _chart_json, _series_json, _table_json
 from .domain import DatasetKind
-from . import resources
+from . import resources, balance_bridge
 from .projects import Conflict, Projects
 
 log = logging.getLogger(__name__)
@@ -148,6 +148,10 @@ def create_app(projects: Projects | None = None) -> Starlette:
 
     def health(request, body):
         return {'version': VERSION, 'modules': len(registry.modules())}
+
+    def balance_load(request, body):
+        token, count = balance_bridge.load(body.get('password'))
+        return {'token': token, 'count': count}
 
     def list_modules(request, body):
         return [m.spec.to_json() for m in registry.modules().values()]
@@ -382,6 +386,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
     routes = [
         second_window.route(),
         Route('/api/health', E(health)),
+        Route('/api/balance/load', E(balance_load), methods=['POST']),
         Route('/api/resources', E(resources_info)),
         Route('/api/modules', E(list_modules)),
         Route('/api/modules/{mid}/run', E(run), methods=['POST']),
