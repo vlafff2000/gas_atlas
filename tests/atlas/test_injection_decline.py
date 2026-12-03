@@ -72,14 +72,14 @@ def test_decline_after_peak_and_warning_near_end():
 def test_manual_overrides_win_over_hints():
     manual = {'2023': {'start': '2023-05-01', 'end': '2023-06-28', 'max_date': '2023-06-10', 'last_from': '2023-06-01'}}
     row = table(run({'manual': manual})).loc['2023']
-    assert row.end == pd.Timestamp('2023-06-28') and row.max_date == pd.Timestamp('2023-06-10')
-    assert row.last_volume == pytest.approx(28 * 0.1, rel=1e-6)   # 1-28 июня, 100 тыс. м³/сут = 0,1 млн м³ на сутки
-    assert 'граница: вручную' in row.basis and 'максимум: вручную' in row.basis and 'окно последнего месяца: вручную' in row.basis
+    assert row.end == pd.Timestamp('2023-06-29') and row.max_date == pd.Timestamp('2023-06-10')
+    assert row.last_volume == pytest.approx(29 * 0.1, rel=1e-6)
+    assert 'граница: проект' in row.basis and 'максимум: вручную' in row.basis and 'окно последнего месяца: вручную' in row.basis
 
 
 def test_bad_manual_date_is_explained():
     with pytest.raises(ParamError, match='не распознана'):
-        run({'manual': {'2023': {'end': 'не дата'}}})
+        run({'manual': {'2023': {'max_date': 'не дата'}}})
 
 
 def test_no_pressure_is_a_note_not_an_error():
@@ -226,6 +226,69 @@ def test_balance_pressure_is_available_without_survey_database(monkeypatch):
     result = InjectionDeclineModule().run(data, {'x_mode': 'date', 'balance': {'token': 'ok'}})
     overlay = next(c for c in result.charts if c.id == 'decline-overlay')
     assert next(s for s in overlay.series if s.name == 'Р1, баланс · 2022').y == [100.0]
+
+
+def test_balance_dates_do_not_change_fact_and_nearest_can_follow_withdrawal(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [
+        {'date': '2022-05-01', 'pressure': 90.0, 'gas_rate': 0.1},
+        {'date': '2022-05-11', 'pressure': 100.0, 'gas_rate': 0.2},
+        {'date': '2022-06-22', 'pressure': 110.0, 'gas_rate': 0.3},
+        {'date': '2022-07-07', 'pressure': 108.0, 'gas_rate': 0.0},
+        {'date': '2022-07-11', 'pressure': 107.0, 'gas_rate': -0.1},
+    ])
+    params = {'x_mode': 'date', 'balance': {'token': 'ok'}, 'balance_dates': {'2022': {
+        'start': '2022-05-10', 'end': '2022-06-20', 'w_start': '2022-07-10'}}}
+    before, after = run({'x_mode': 'date'}), run(params)
+    pd.testing.assert_frame_equal(table(before), table(after))
+    charts = {c.id: c for c in after.charts}
+    rate = next(s for s in charts['decline-rate'].series if s.name == 'DOS, баланс · 2022')
+    assert rate.y == [200.0]
+    neutral = next(s for s in charts['decline-neutral'].series if s.name == 'Р1, баланс · 2022')
+    assert neutral.y == [100.0, 110.0, 108.0, 107.0]
+    mark = next(s for s in charts['decline-neutral'].series if s.name == 'Р1 у начала отбора · 2022')
+    assert mark.x == [pd.Timestamp('2000-07-11')] and mark.y == [107.0]
+    assert '10.07.2022' in mark.labels[0] and '11.07.2022' in mark.labels[0]
+
+
+def test_neutral_pressure_can_be_shown_without_fact_pressure(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [
+        {'date': '2022-06-30', 'pressure': 102.0, 'gas_rate': 0.0},
+        {'date': '2022-07-11', 'pressure': 101.0, 'gas_rate': 0.0},
+    ])
+    data = Data({PROD: production()})
+    result = InjectionDeclineModule().run(data, {'x_mode': 'date', 'balance': {'token': 'ok'},
+                                                'balance_dates': {'2022': {'end': '2022-06-29', 'w_start': '2022-07-10'}}})
+    chart = next(c for c in result.charts if c.id == 'decline-neutral')
+    assert next(s for s in chart.series if s.name == 'Р1, баланс · 2022').y == [102.0, 101.0]
+
+
+def test_saved_legacy_dates_only_apply_to_balance(monkeypatch):
+    from atlas import balance_bridge
+    monkeypatch.setattr(balance_bridge, 'get', lambda token: [
+        {'date': '2022-05-01', 'pressure': 90.0, 'gas_rate': 0.1},
+        {'date': '2022-05-11', 'pressure': 100.0, 'gas_rate': 0.2},
+    ])
+    params = {'balance': {'token': 'ok'}, 'manual': {'2022': {'start': '2022-05-10'}}}
+    result = run(params)
+    pd.testing.assert_frame_equal(table(run()), table(result))
+    chart = next(c for c in result.charts if c.id == 'decline-overlay')
+    assert next(s for s in chart.series if s.name == 'Р1, баланс · 2022').y == [100.0]
+    params['balance_dates'] = {'2022': {}}
+    chart = next(c for c in run(params).charts if c.id == 'decline-overlay')
+    assert list(next(s for s in chart.series if s.name == 'Р1, баланс · 2022').y) == [90.0, 100.0]
+
+
+def test_fact_neutral_graph_includes_nearest_after_withdrawal():
+    pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-20'), pd.Timestamp('2022-08-02')],
+                                                 'pressure': [108.0, 107.0]})], ignore_index=True)
+    result = run({'x_mode': 'date'}, pres=pres)
+    chart = next(c for c in result.charts if c.id == 'decline-neutral')
+    curve = next(s for s in chart.series if s.name == 'сезон 2022')
+    assert pd.Timestamp('2000-07-20') in curve.x and pd.Timestamp('2000-08-02') in curve.x
+    mark = next(s for s in chart.series if s.name == 'ближайшее давление к началу отбора 2022')
+    assert mark.x == [pd.Timestamp('2000-08-02')] and mark.y == [107.0]
 
 
 def test_neutral_period_pressure_before_withdrawal():

@@ -149,7 +149,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
           </div>
         </fieldset>
       ))}
-      {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} />}
+      {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} onBalance={v => set('balance_dates', v)} />}
       {spec.id === 'injection-decline' && <BalancePanel values={values} onChange={v => set('balance', v)} />}
       </div>
     </div>
@@ -157,7 +157,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
 }
 
 /** Дата технологического конца задаётся отдельно для каждого выбранного сезона. */
-function TechEndDates({ project, spec, values, onChange }: { project: string; spec: ModuleSpec; values: Params; onChange: (v: Record<string, unknown>) => void }) {
+function TechEndDates({ project, spec, values, onChange, onBalance }: { project: string; spec: ModuleSpec; values: Params; onChange: (v: Record<string, unknown>) => void; onBalance: (v: Record<string, unknown>) => void }) {
   const [seasons, setSeasons] = useState<string[]>([])
   useEffect(() => {
     const ctrl = new AbortController()
@@ -168,14 +168,15 @@ function TechEndDates({ project, spec, values, onChange }: { project: string; sp
   const selected = (values.periods as string[] | undefined) ?? []
   const shown = selected.length ? seasons.filter(s => selected.includes(s)) : seasons.slice(-Number(values.seasons || 5))
   const manual = (values.manual && typeof values.manual === 'object' ? values.manual : {}) as Record<string, Record<string, unknown>>
+  const balanceDates = (values.balance_dates && typeof values.balance_dates === 'object' ? values.balance_dates : {}) as Record<string, Record<string, unknown>>
   if (!shown.length) return null
-  return <fieldset className="param-section"><span className="param-title">Границы сезонов и технологический режим</span>
-    <div className="param-fields">{shown.flatMap(season => ([['start', 'Начало'], ['end', 'Конец'], ['tech_end', 'Конец по технологическому режиму']] as const).map(([key, title]) => <label className="field" key={season + key}>
+  return <fieldset className="param-section"><span className="param-title">Даты для балансовой модели и технологический режим</span>
+    <div className="param-fields">{shown.flatMap(season => ([['start', 'Начало закачки · баланс'], ['end', 'Конец закачки · баланс'], ['w_start', 'Начало отбора · баланс'], ['tech_end', 'Конец по технологическому режиму']] as const).map(([key, title]) => <label className="field" key={season + key}>
       <span className="field-label">{title} · {season}</span>
       <input type="date" aria-label={`${title}, сезон ${season}`}
-        value={typeof manual[season]?.[key] === 'string' ? String(manual[season][key]) : ''}
-        onChange={e => { const entry = { ...manual[season] }; if (e.target.value) entry[key] = e.target.value; else delete entry[key]
-          onChange({ ...manual, [season]: entry }) }} />
+        value={String((key === 'tech_end' ? manual[season]?.[key] : balanceDates[season]?.[key] ?? (balanceDates[season] === undefined && key !== 'w_start' ? manual[season]?.[key] : undefined)) ?? '')}
+        onChange={e => { const source = key === 'tech_end' ? manual : balanceDates; const legacy = key !== 'tech_end' && !balanceDates[season] ? { start: manual[season]?.start, end: manual[season]?.end } : {}; const entry: Record<string, unknown> = { ...legacy, ...source[season] }; if (e.target.value) entry[key] = e.target.value; else delete entry[key]
+          ;(key === 'tech_end' ? onChange : onBalance)({ ...source, [season]: entry }) }} />
     </label>))}</div></fieldset>
 }
 
