@@ -369,14 +369,6 @@ class InjectionDeclineModule(Module):
                     chart.series.append(Series(f'Р1 у начала отбора · {r["period"]}', [pos], [p], 'points',
                                                group=f'Р1, баланс · {r["period"]}', symbol='diamond',
                                                labels=[f'Начало отбора {w_start:%d.%m.%Y}; ближайшее Р1 {p:.1f} на {d:%d.%m.%Y}']))
-                    wx = w_start if x_mode == 'date' else float((w_start - start).days)
-                    pvals = subset['pressure'].dropna()
-                    if len(pvals):
-                        lo, hi = float(pvals.min()), float(pvals.max())
-                        if lo == hi: lo, hi = lo - 1, hi + 1
-                        chart.series.append(Series(f'начало отбора баланс · {r["period"]}', [wx, wx], [lo, hi], 'line',
-                                                   group=f'Р1, баланс · {r["period"]}', dashed=True, legend=False,
-                                                   labels=[f'Начало отбора по балансу {w_start:%d.%m.%Y}'] * 2))
                 if chart.id == 'decline-combined':
                     model_pressure = subset.dropna(subset=['pressure'])
                     for title, event_date, symbol in (('Начало закачки по балансу', start, 'circle'),
