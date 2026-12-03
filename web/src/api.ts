@@ -102,6 +102,7 @@ export interface Annotation {
   kind: 'hline' | 'vline' | 'hband' | 'vband' | 'text'
   value?: string; to?: string; x?: string; y?: string; text?: string
   color?: string; width?: number; dash?: string; size?: number
+  opacity?: number; text_color?: string; font?: string; bold?: boolean; italic?: boolean; rotation?: number
 }
 export interface ChartStyle {
   y_fit?: AxisStyle['fit']

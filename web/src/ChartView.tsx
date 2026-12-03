@@ -616,19 +616,22 @@ function withAnnotations(series: Record<string, unknown>[], chart: Chart): Recor
   const lines: unknown[] = [], areas: unknown[] = [], points: unknown[] = []
   for (const a of list) {
     const color = a.color ?? '#c0392b', size = a.size ?? 12
-    const lineStyle = { color, width: a.width ?? 1.5, type: a.dash === 'dot' ? 'dotted' : !a.dash || a.dash === 'solid' ? 'solid' : 'dashed' }
-    const label = a.text ? { show: true, formatter: a.text, color, fontSize: size, position: 'insideEndTop' } : { show: false }
+    const dash = a.dash === 'dot' ? 'dotted' : a.dash === 'dashdot' ? [8, 3, 2, 3] : a.dash === 'longdash' ? [12, 4] : a.dash === 'dash' ? 'dashed' : 'solid'
+    const lineStyle = { color, width: a.width ?? 1.5, type: dash }
+    const textStyle = { color: a.text_color ?? color, fontSize: size, fontFamily: fontCss(a.font ?? chart.style?.font),
+      fontWeight: a.bold ? 'bold' : 'normal', fontStyle: a.italic ? 'italic' : 'normal', rotate: a.rotation ?? 0 }
+    const label = a.text ? { show: true, formatter: a.text, ...textStyle, position: 'insideEndTop' } : { show: false }
     if (a.kind === 'hline') { const v = num(a.value, false); if (v !== null) lines.push({ yAxis: v, lineStyle, label }) }
     else if (a.kind === 'vline') { const v = numericX ? num(a.value, timeX) : null; if (v !== null) lines.push({ xAxis: v, lineStyle, label }) }
     else if (a.kind === 'hband') {
       const lo = num(a.value, false), hi = num(a.to, false)
-      if (lo !== null && hi !== null) areas.push([{ yAxis: Math.min(lo, hi), name: a.text, itemStyle: { color, opacity: 0.16 }, label: { ...label, position: 'insideTop' } }, { yAxis: Math.max(lo, hi) }])
+      if (lo !== null && hi !== null) areas.push([{ yAxis: Math.min(lo, hi), name: a.text, itemStyle: { color, opacity: a.opacity ?? 0.16 }, label: { ...label, position: 'insideTop' } }, { yAxis: Math.max(lo, hi) }])
     } else if (a.kind === 'vband') {
       const lo = numericX ? num(a.value, timeX) : null, hi = numericX ? num(a.to, timeX) : null
-      if (lo !== null && hi !== null) areas.push([{ xAxis: Math.min(lo, hi), name: a.text, itemStyle: { color, opacity: 0.16 }, label: { ...label, position: 'insideTop' } }, { xAxis: Math.max(lo, hi) }])
+      if (lo !== null && hi !== null) areas.push([{ xAxis: Math.min(lo, hi), name: a.text, itemStyle: { color, opacity: a.opacity ?? 0.16 }, label: { ...label, position: 'insideTop' } }, { xAxis: Math.max(lo, hi) }])
     } else if (a.kind === 'text') {
       const x = numericX ? num(a.x, timeX) : null, y = num(a.y, false)
-      if (x !== null && y !== null && a.text) points.push({ coord: [x, y], symbol: 'none', label: { show: true, formatter: a.text, color, fontSize: size } })
+      if (x !== null && y !== null && a.text) points.push({ coord: [x, y], symbol: 'none', label: { show: true, formatter: a.text, ...textStyle } })
     }
   }
   if (!lines.length && !areas.length && !points.length) return series

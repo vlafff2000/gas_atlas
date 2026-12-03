@@ -201,36 +201,39 @@ def draw_annotations(ax, items, date_axis: bool, family) -> None:
         style = LINESTYLES.get(a.get('dash'), '-')
         width = a.get('width', 1.5)
         size = a.get('size', 9)
+        text_style = {'fontsize': size, 'color': a.get('text_color') or color, 'fontfamily': _family(a.get('font')) or family,
+                      'fontweight': 'bold' if a.get('bold') else 'normal', 'fontstyle': 'italic' if a.get('italic') else 'normal',
+                      'rotation': a.get('rotation', 0)}
         text = a.get('text')
         kind = a['kind']
         if kind == 'hline' and (v := _bound(a.get('value'), False)) is not None:
             mark(ax.axhline(v, color=color, linewidth=width, linestyle=style, zorder=3), line)
             if text:
                 mark(ax.annotate(text, (1, v), xycoords=('axes fraction', 'data'), xytext=(-3, 2), textcoords='offset points', ha='right', va='bottom',
-                            fontsize=size, color=color, fontfamily=family), note)
+                            **text_style), note)
         elif kind == 'vline' and (v := _bound(a.get('value'), date_axis)) is not None:
             mark(ax.axvline(v, color=color, linewidth=width, linestyle=style, zorder=3), line)
             if text:
                 mark(ax.annotate(text, (v, 1), xycoords=('data', 'axes fraction'), xytext=(3, -3), textcoords='offset points', ha='left', va='top',
-                            fontsize=size, color=color, fontfamily=family), note)
+                            **text_style), note)
         elif kind in ('hband', 'vband'):
             time = kind == 'vband' and date_axis
             lo, hi = _bound(a.get('value'), time), _bound(a.get('to'), time)
             if lo is None or hi is None:
                 continue
             lo, hi = min(lo, hi), max(lo, hi)
-            mark((ax.axhspan if kind == 'hband' else ax.axvspan)(lo, hi, color=color, alpha=.16, linewidth=0, zorder=1), line)
+            mark((ax.axhspan if kind == 'hband' else ax.axvspan)(lo, hi, color=color, alpha=a.get('opacity', .16), linewidth=0, zorder=1), line)
             if text:
                 if kind == 'hband':
                     mark(ax.annotate(text, (0, hi), xycoords=('axes fraction', 'data'), xytext=(3, -3), textcoords='offset points', ha='left', va='top',
-                                fontsize=size, color=color, fontfamily=family), note)
+                                **text_style), note)
                 else:
                     mark(ax.annotate(text, (lo, 1), xycoords=('data', 'axes fraction'), xytext=(3, -3), textcoords='offset points', ha='left', va='top',
-                                fontsize=size, color=color, fontfamily=family), note)
+                                **text_style), note)
         elif kind == 'text' and text:
             x, y = _bound(a.get('x'), date_axis), _bound(a.get('y'), False)
             if x is not None and y is not None:
-                mark(ax.annotate(text, (x, y), ha='center', va='center', fontsize=size, color=color, fontfamily=family, zorder=4), note)
+                mark(ax.annotate(text, (x, y), ha='center', va='center', zorder=4, **text_style), note)
 
 
 def calendar_locator(spec: Mapping[str, Any]):
