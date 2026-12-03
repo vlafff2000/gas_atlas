@@ -13,6 +13,7 @@ import pandas as pd
 
 from ..contract import Axis, Chart, Column, Data, Module, ModuleSpec, Note, Option, Param, ParamError, Result, Series, Stat, Table
 from ..domain import DatasetKind
+from .. import balance_bridge
 from . import _seasonal as S
 from ._rows import rows_of
 from ._production import PRODUCTION
@@ -213,6 +214,7 @@ class InjectionDeclineModule(Module):
                 Option('start', 'От начала закачки'), Option('end', 'До конца закачки (0 = конец)'), Option('date', 'День и месяц')),
                 help='День и месяц совпадают для разных лет. Сезонные показатели относятся к дате конца закачки.'),
             Param('manual', 'Поправки по сезонам', 'json', default=None, section=SECTION_MANUAL, help=MANUAL_HELP),
+            Param('balance', 'Результаты балансовой модели', 'json', default=None, section=SECTION_DATA),
         ),
     )
 
@@ -262,7 +264,9 @@ class InjectionDeclineModule(Module):
                                      'не положительная — выше темп не дал более высокого максимума.', 'warning'))
         result.summary = self.summary(rows) + self.fit_summary(fit)
         x_mode = params.get('x_mode') or 'start'
-        result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None, x_mode)
+        balance = params.get('balance') or {}
+        balance_rows = balance_bridge.get(balance['token']) if balance.get('token') else None
+        result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None or bool(balance_rows), x_mode)
         result.tables.append(self.table(rows))
         if any(r['w_start'] is not None for r in rows):
             result.tables.append(self.neutral_table(rows))
@@ -271,6 +275,12 @@ class InjectionDeclineModule(Module):
         if fit is not None and fit['slope'] > 0:
             result.charts.append(self.hold_chart(rows, fit, x_mode))
             result.tables.append(self.hold_table(rows))
+        if balance.get('token'):
+            if balance_rows is None:
+                result.notes.append(Note('Результаты балансовой модели недоступны: загрузите их заново.', 'warning'))
+            else:
+                self.add_balance_series(result.charts, rows, balance_rows, x_mode, int(params.get('tail_days') or 45))
+                result.notes.append(Note('Балансовая модель: DOS — суточный расход, Р1 — давление эксплуатационной зоны.'))
         self.add_tech_markers(result.charts, rows, x_mode)
         if x_mode == 'date':
             self.calendar_days(result.charts)
@@ -278,6 +288,39 @@ class InjectionDeclineModule(Module):
             if 'проверьте' in r['basis']:
                 result.notes.append(Note(f'Сезон {r["period"]}: {r["basis"]}.', 'warning'))
         return result
+
+    @staticmethod
+    def add_balance_series(charts: list[Chart], seasons: list[dict[str, Any]], values: list[dict], x_mode: str, tail_days: int) -> None:
+        frame = pd.DataFrame(values)
+        if frame.empty:
+            return
+        frame['date'] = pd.to_datetime(frame['date'], errors='coerce')
+        frame = frame.dropna(subset=['date']).sort_values('date')
+        for chart in charts:
+            if chart.id not in ('decline-overlay', 'decline-rate', 'decline-tail', 'decline-neutral'):
+                continue
+            for r in seasons:
+                # Для графика нейтрального периода берём также дни до начала отбора.
+                end = r['w_start'] if chart.id == 'decline-neutral' and r['w_start'] is not None else r['end']
+                subset = frame[frame['date'].between(r['start'], end)]
+                if chart.id == 'decline-tail':
+                    # Отбор той же длины, что и у исходной кривой хвоста.
+                    subset = subset[subset['date'] >= r['end'] - pd.Timedelta(days=tail_days - 1)]
+                fields = [('pressure', 'Р1, баланс', 'y')]
+                if chart.id == 'decline-rate':
+                    fields = [('gas_rate', 'DOS, баланс', 'y')]
+                elif chart.id == 'decline-tail':
+                    fields.append(('gas_rate', 'DOS, баланс', 'y2'))
+                for field, title, axis in fields:
+                    s = subset.dropna(subset=[field])
+                    if s.empty:
+                        continue
+                    origin = r['end'] if chart.id == 'decline-tail' or (chart.id == 'decline-overlay' and x_mode == 'end') else r['start']
+                    x = s['date'].to_numpy() if x_mode == 'date' else (s['date'] - origin).dt.days.to_numpy(float)
+                    # Баланс хранит млн м³/сут, график Атласа — тыс. м³/сут.
+                    y = s[field].to_numpy(float) * (1000.0 if field == 'gas_rate' else 1.0)
+                    chart.series.append(Series(f'{title} · {r["period"]}', x, y, 'line', group=f'{title} · {r["period"]}',
+                                               dashed=True, axis=axis, labels=[f'{d:%d.%m.%Y} · {title}' for d in s['date']]))
 
     @staticmethod
     def add_tech_markers(charts: list[Chart], rows: list[dict[str, Any]], x_mode: str) -> None:

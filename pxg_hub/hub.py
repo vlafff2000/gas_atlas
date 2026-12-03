@@ -33,6 +33,8 @@ APPS = [
     App('schedule', 'ГДМ', 'Модели tNavigator: сценарии, планшеты, выгрузка', 8768, ['-m', 'schedule_pxg', '--server', '{port}']),
     App('finder', 'Поисковик', 'Файлы и папки: поиск, две панели, предпросмотр, сетевые диски', 8769, ['-m', 'pxg_finder', '--server', '{port}']),
     App('ocr', 'Распознавание', 'Сканы и документы в текст и JSON (OCR, MinerU)', 8770, ['-m', 'pxg_ocr', '--server', '{port}']),
+    App('balance', 'Балансовая модель', 'Расчёт давления и обмен с Газовым атласом', 8771,
+        ['-m', 'apps.balance_model.balance_model', '--hub', '--no-browser', '--port', '{port}']),
 ]
 
 

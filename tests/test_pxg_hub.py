@@ -27,8 +27,8 @@ def test_env_shares_one_project_folder(tmp_path):
     assert env['SCHEDULE_PXG_PROJECT'] == str(tmp_path / 'P' / 'Schedule')
     assert env['GSP_MAPS_HOME'] == str(tmp_path / 'P' / 'Maps')
     urls = json.loads(env['PXG_APP_URLS'])
-    assert set(urls) == {'atlas', 'base', 'maps', 'schedule', 'finder', 'ocr'} and env['PXG_MAPS_URL'] == urls['maps']
-    assert len({a.port for a in APPS}) == 6
+    assert set(urls) == {'atlas', 'base', 'maps', 'schedule', 'finder', 'ocr', 'balance'} and env['PXG_MAPS_URL'] == urls['maps']
+    assert len({a.port for a in APPS}) == 7
 
 
 def test_old_atlas_storage_stays(tmp_path):
