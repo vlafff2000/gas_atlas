@@ -291,6 +291,31 @@ def test_fact_neutral_graph_includes_nearest_after_withdrawal():
     assert mark.x == [pd.Timestamp('2000-08-02')] and mark.y == [107.0]
 
 
+def test_withdrawal_start_uses_schedule_not_first_flow_or_old_manual_date():
+    frame = production()
+    frame.loc[frame.kind.eq('withdrawal'), 'date'] = pd.Timestamp('2022-10-30')
+    pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-10-30'), pd.Timestamp('2022-11-02')],
+                                                 'pressure': [108.0, 107.0]})], ignore_index=True)
+    data = Data({PROD: frame, OBJ: survey_rows(pres)})
+    data.settings = {'season_schedule': [['2022-05-01', 'injection'], ['2022-07-01', 'none'],
+                                         ['2022-11-01', 'withdrawal']]}
+    result = InjectionDeclineModule().run(data, {'x_mode': 'date', 'manual': {'2022': {'w_start': '2022-10-30'}}})
+    row = next(t for t in result.tables if t.id == 'decline-neutral-table').frame.set_index('period').loc['2022']
+    assert row.w_start == pd.Timestamp('2022-11-01')
+    chart = next(c for c in result.charts if c.id == 'decline-neutral')
+    start = next(s for s in chart.series if s.name == 'начало отбора 2022')
+    assert start.x == [pd.Timestamp('2000-11-01')] * 2
+    assert '01.11.2022' in start.labels[0]
+
+
+def test_withdrawal_schedule_works_without_withdrawal_flow():
+    data = Data({PROD: production().query("kind == 'injection'"), OBJ: pressure()})
+    data.settings = {'season_schedule': [['2022-11-01', 'withdrawal'], ['2023-05-01', 'injection']]}
+    result = InjectionDeclineModule().run(data, {'x_mode': 'date'})
+    row = next(t for t in result.tables if t.id == 'decline-neutral-table').frame.set_index('period').loc['2022']
+    assert row.w_start == pd.Timestamp('2022-11-01')
+
+
 def test_neutral_period_pressure_before_withdrawal():
     pres = pd.concat([pressure(), pd.DataFrame({'date': [pd.Timestamp('2022-07-01')], 'pressure': [108.0]})], ignore_index=True)
     result = run(pres=pres)

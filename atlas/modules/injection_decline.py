@@ -29,8 +29,8 @@ NOTE = ('Сезоны закачки; объём и темп — по сутка
         'замер внутри сезона; давление на конец закачки — замер на ближайшую дату после её окончания (1–4 сут), иначе ближайший '
         'замер в пределах 30 суток. Границы для фактических данных берутся из проекта; даты балансовой модели задаются отдельно.')
 MANUAL_HELP = ('JSON по сезонам, ключ — название сезона: {"2023": {"tech_end": "2023-10-15", '
-               '"max_date": "2023-10-12", "last_from": "2023-09-19", "w_start": "2023-11-05", "fit": false}}. Можно задать любые '
-               'поля; остальное — автоматически. "w_start" — первый день следующего отбора; "fit": false — не брать сезон в связь.')
+               '"max_date": "2023-10-12", "last_from": "2023-09-19", "fit": false}}. Можно задать любые '
+               'поля; остальное — автоматически. "fit": false — не брать сезон в связь.')
 NEUTRAL_COLUMNS = [Column('period', 'Сезон закачки'), Column('end', 'Конец закачки', kind='date'),
                    Column('w_start', 'Начало следующего отбора', kind='date'),
                    Column('neutral_days', 'Нейтральный период, сут', kind='number'),
@@ -128,8 +128,8 @@ def _season(df: pd.DataFrame, row: Any, pressure: pd.DataFrame | None, last_days
         lower, upper = min(start, *sample_dates), max(last_shown, *sample_dates)
         if lower < start or upper > last_shown:
             overlay = pressure[pressure.date.between(lower, upper)].dropna(subset=['pressure'])
-    w_start = _date(entry, 'w_start', row.period, withdrawal_start)
-    basis.append('отбор: вручную' if entry.get('w_start') else ('отбор: проект' if w_start is not None else 'следующий отбор не найден'))
+    w_start = withdrawal_start
+    basis.append('отбор: проект' if w_start is not None else 'следующий отбор не найден')
     p_w, p_w_date, w_note = _before_withdrawal(pressure, end, w_start)
     near_w = _nearest_pressure(pressure, w_start)
     if w_note:
@@ -259,10 +259,15 @@ class InjectionDeclineModule(Module):
         result.notes.append(Note(NOTE))
         withdrawals = S.season_table(df, ref, S.SOURCE_AUTO)
         withdrawals = withdrawals[withdrawals.kind.eq('withdrawal')].sort_values('start')
+        schedule = sorted((pd.Timestamp(date).normalize(), kind) for date, kind in (data.settings.get('season_schedule') or []))
         rows = []
         for r in seasons.itertuples():
             following = withdrawals[withdrawals.start > r.end]
-            nxt = following.start.iloc[0] if len(following) else None
+            scheduled = next(((date, kind) for date, kind in schedule if date > r.end and kind in ('withdrawal', 'injection')), None)
+            if scheduled and scheduled[1] == 'withdrawal':
+                nxt = scheduled[0]
+            else:
+                nxt = following.start.iloc[0] if len(following) else None
             rows.append(_season(df, r, pressure, int(params.get('last_days') or 30), params.get('manual'), nxt))
         fit = _hold_fit(rows)
         for r in rows:
@@ -284,7 +289,7 @@ class InjectionDeclineModule(Module):
         for r in rows:
             if r['period'] not in balance_dates:
                 old = _manual_for(params.get('manual'), r['period'])
-                saved = {k: old[k] for k in ('start', 'end') if old.get(k)}
+                saved = {k: old[k] for k in ('start', 'end', 'w_start') if old.get(k)}
                 if saved:
                     balance_dates[r['period']] = saved
         result.charts += self.charts(rows, int(params.get('tail_days') or 45), pressure is not None or bool(balance_rows), x_mode)

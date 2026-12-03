@@ -174,8 +174,8 @@ function TechEndDates({ project, spec, values, onChange, onBalance }: { project:
     <div className="param-fields">{shown.flatMap(season => ([['start', 'Начало закачки · баланс'], ['end', 'Конец закачки · баланс'], ['w_start', 'Начало отбора · баланс'], ['tech_end', 'Конец по технологическому режиму']] as const).map(([key, title]) => <label className="field" key={season + key}>
       <span className="field-label">{title} · {season}</span>
       <input type="date" aria-label={`${title}, сезон ${season}`}
-        value={String((key === 'tech_end' ? manual[season]?.[key] : balanceDates[season]?.[key] ?? (balanceDates[season] === undefined && key !== 'w_start' ? manual[season]?.[key] : undefined)) ?? '')}
-        onChange={e => { const source = key === 'tech_end' ? manual : balanceDates; const legacy = key !== 'tech_end' && !balanceDates[season] ? { start: manual[season]?.start, end: manual[season]?.end } : {}; const entry: Record<string, unknown> = { ...legacy, ...source[season] }; if (e.target.value) entry[key] = e.target.value; else delete entry[key]
+        value={String((key === 'tech_end' ? manual[season]?.[key] : balanceDates[season]?.[key] ?? (balanceDates[season] === undefined ? manual[season]?.[key] : undefined)) ?? '')}
+        onChange={e => { const source = key === 'tech_end' ? manual : balanceDates; const legacy = key !== 'tech_end' && !balanceDates[season] ? { start: manual[season]?.start, end: manual[season]?.end, w_start: manual[season]?.w_start } : {}; const entry: Record<string, unknown> = { ...legacy, ...source[season] }; if (e.target.value) entry[key] = e.target.value; else delete entry[key]
           ;(key === 'tech_end' ? onChange : onBalance)({ ...source, [season]: entry }) }} />
     </label>))}</div></fieldset>
 }
