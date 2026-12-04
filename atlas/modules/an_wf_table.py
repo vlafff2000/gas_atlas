@@ -32,7 +32,7 @@ DRY_FILL, IDLE_FILL = 'CFE8D8', 'F6CFCF'          # пастельные зел�
 STATUS_TEXT = {'dry': DRY, 'idle': IDLE, 'none': NONE}
 AGGS = (Option('mean', 'Среднее по замерам сезона (как в «Картах»)'), Option('max', 'Максимум по замерам сезона'))
 WF_UNIT = 'л/1000 м³'
-COLORS = {'bars': '#5B8DB8', 'line': '#C0504D'}
+COLORS = {'bars': '#5B8DB8', 'line': '#C0504D', 'gas': '#16865b'}
 NOTE = ('Месяц замера относится к сезону отбора с наибольшим числом суток в месяце. Число — водный фактор, л/1000 м³ '
         '(несколько замеров за сезон — среднее по замерам с водой; в параметрах можно выбрать максимум); «сухо» — замеры без воды; '
         '«простой» — замер без значения (ремонт, КРС, обводнение и т.п.) или сезон без суток с расходом газа; «–» — скважина работала, замера нет. '
@@ -67,15 +67,18 @@ def season_of_month(month: pd.Timestamp, spans: Mapping[str, tuple[pd.Timestamp,
     return best
 
 
-def measurements(water: pd.DataFrame, spans: Mapping[str, tuple[pd.Timestamp, pd.Timestamp]]) -> pd.DataFrame:
+def measurements(water: pd.DataFrame, spans: Mapping[str, tuple[pd.Timestamp, pd.Timestamp]], deduplicate: bool = True) -> pd.DataFrame:
     """Замеры ВФ: well, season, month, wf (NaN — значения нет), note. Повтор «скважина + месяц» — последний замер."""
-    d = water.assign(well=water.well.astype(str), month=pd.to_datetime(water.date).dt.to_period('M').dt.to_timestamp(),
+    d = water.assign(well=water.well.astype(str), date=pd.to_datetime(water.date, errors='coerce'),
+                     month=pd.to_datetime(water.date, errors='coerce').dt.to_period('M').dt.to_timestamp(),
                      wf=pd.to_numeric(water.get('water_factor_l'), errors='coerce'),
                      note=water['comment'].fillna('').astype(str).str.strip() if 'comment' in water else '')
-    d = d.sort_values('month', kind='stable').drop_duplicates(['well', 'month'], keep='last')
+    d = d.sort_values('month', kind='stable')
+    if deduplicate:
+        d = d.drop_duplicates(['well', 'month'], keep='last')
     d['note'] = d.note.where(~d.note.isin(['Ок', 'nan']), '')
     d['season'] = [season_of_month(m, spans) for m in d.month]
-    return d[['well', 'season', 'month', 'wf', 'note']]
+    return d[['well', 'season', 'month', 'date', 'wf', 'note']]
 
 
 def classify(meas: pd.DataFrame, prod: pd.DataFrame | None, wells: list[str], seasons: list[str], agg: str) -> pd.DataFrame:
@@ -214,19 +217,41 @@ def season_summary(cells: pd.DataFrame, seasons: list[str]) -> pd.DataFrame:
 def summary_table(summary: pd.DataFrame) -> Table:
     columns = [Column('season', 'Сезон'), Column('wet', 'Скважин с водой', decimals=0, kind='number'),
                Column('wf_max', f'Максимальный ВФ, {WF_UNIT}', decimals=1, kind='number'), Column('wf_well', 'Скважина с максимумом'),
+               Column('gas_volume', 'Накопленный отбор выбранных скважин', 'млн м³', 3, 'number'),
                Column('dry', 'Сухо', decimals=0, kind='number'), Column('idle', 'Простой', decimals=0, kind='number'),
                Column('none', 'Нет замера', decimals=0, kind='number')]
     return Table('an-wf-summary', 'Итоги по сезонам', summary[[c.key for c in columns]], columns)
 
 
-def wf_chart(summary: pd.DataFrame, group: str) -> Chart:
+def wf_chart(summary: pd.DataFrame, group: str, meas: pd.DataFrame, wells: list[str], top_counts: Mapping[str, Any], top_default: int = 1) -> Chart:
     cats = summary.season.tolist()
     chart = Chart('an-wf-chart', f'Скважины с водой в потоке и максимальный ВФ по сезонам{" · " + group if group else ""}',
                   Axis('Сезон', scale='category', categories=cats), Axis('Скважин с водой', 'шт', from_zero=True, step=1),
-                  y2=Axis('Максимальный ВФ', WF_UNIT, from_zero=True))
+                  y2=Axis('Максимальный ВФ', WF_UNIT, from_zero=True),
+                  y3=Axis('Накопленный отбор за сезон', 'млн м³', from_zero=True, color=COLORS['gas']))
     chart.series.append(Series('Скважин с водой', cats, summary.wet.to_numpy(float), 'bar', color=COLORS['bars']))
     chart.series.append(Series('Максимальный ВФ', cats, summary.wf_max.to_numpy(float), 'line', color=COLORS['line'], markers=True, width=2.2,
                                axis='y2', labels=[f'скв. {w}' if w else '' for w in summary.wf_well]))
+    chart.series.append(Series('Накопленный отбор', cats, summary.gas_volume.to_numpy(float), 'line', color=COLORS['gas'],
+                               markers=True, width=2.2, axis='y3',
+                               labels=['Объём отбора выбранных скважин за сезон'] * len(cats)))
+    selected = meas[meas.well.isin(wells) & meas.season.isin(cats) & meas.wf.gt(0)]
+    for season in cats:
+        raw_count = top_counts.get(season, top_default)
+        try:
+            count = float(raw_count)
+        except (ValueError, TypeError):
+            raise ParamError(f'Сезон {season}: количество замеров должно быть целым числом от 1 до 100') from None
+        if not np.isfinite(count) or not count.is_integer() or not 1 <= count <= 100:
+            raise ParamError(f'Сезон {season}: количество замеров должно быть целым числом от 1 до 100')
+        if count <= 1:
+            continue
+        points = selected[selected.season.eq(season)].sort_values(['wf', 'date', 'well'], ascending=[False, False, True], kind='stable').head(int(count))
+        if not points.empty:
+            chart.series.append(Series(f'Замеры ВФ · {season}', [season] * len(points), points.wf.to_numpy(float), 'points',
+                                       group=f'Замеры ВФ · {season}', color=COLORS['line'], axis='y2',
+                                       labels=[f'№ {i}: скв. {r.well}, {r.date:%d.%m.%Y}, ВФ {number_text(r.wf)} {WF_UNIT}'
+                                               for i, r in enumerate(points.itertuples(), 1)]))
     return chart
 
 
@@ -249,6 +274,10 @@ class WaterFactorTableModule(Module):
                   formula='ВФ скважины за сезон = среднее (или максимум) по замерам сезона с ВФ > 0',
                   example='Замеры 10 и 20 л/1000 м³: среднее — 15, максимум — 20',
                   help='В «Картах» в сводках сезона считаются оба; тренд воды — по среднему.'),
+            Param('top_default', 'Число максимальных замеров ВФ', 'integer', default=1, minimum=1, maximum=100, section='Вид графика',
+                  help='2, 3 и более — показать наибольшие отдельные замеры для каждого сезона; 1 — только прежняя линия максимума.'),
+            Param('top_counts', 'Число замеров для отдельных сезонов', 'map', default={}, dynamic=True, depends=('periods',), minimum=1, section='Вид графика',
+                  help='Для отдельных сезонов задайте своё число; пустое поле означает общее число выше. Подсказка точки содержит дату и скважину.'),
         ),
     )
 
@@ -259,6 +288,10 @@ class WaterFactorTableModule(Module):
             return ordered(set(well_scopes(data.mapping, wells).values()))
         if name == 'periods':
             return list(season_spans(prod, data.settings)) if prod is not None else []
+        if name == 'top_counts':
+            seasons = list(season_spans(prod, data.settings)) if prod is not None else []
+            chosen = params.get('periods') or []
+            return [s for s in seasons if not chosen or s in chosen]
         return super().options(name, data, params)
 
     def run(self, data: Data, params: dict[str, Any]) -> Result:
@@ -289,8 +322,15 @@ class WaterFactorTableModule(Module):
         cells = apply_overrides(cells, data.settings.get(OVERRIDES_KEY) or {})
         group = ', '.join(sorted(groups))
         summary = season_summary(cells, seasons)
+        rates = prod[prod.kind.eq('withdrawal') & prod.well.astype(str).isin(wells) & prod.period.isin(seasons)].copy()
+        rates['q'] = pd.to_numeric(rates.q, errors='coerce')
+        rates['q'] = rates.q.where(~rates.get('_excluded', pd.Series(False, index=rates.index)).fillna(False).astype(bool))
+        rates['q'] = rates.q.where(rates.q.ge(0))
+        volume = rates.groupby('period').q.sum(min_count=1).div(1e6)
+        summary['gas_volume'] = summary.season.map(volume)
         result.tables.append(matrix_table(cells, wells, seasons, f'ВФ по скважинам{" " + group if group else ""}, {seasons[0]} – {seasons[-1]}'))
-        result.charts.append(wf_chart(summary, group))
+        raw_meas = measurements(water, spans, deduplicate=False)
+        result.charts.append(wf_chart(summary, group, raw_meas, wells, params.get('top_counts') or {}, params.get('top_default', 1)))
         result.tables.append(summary_table(summary))
         result.tables.append(check_table(cells))
         manual = int(cells.manual.ne('').sum())
