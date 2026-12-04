@@ -23,6 +23,7 @@ from ..contract import Axis, Chart, Column, CellStyle, Data, Module, ModuleSpec,
 from ..domain import DatasetKind
 from ._production import periods_of, visible_periods
 from .an_report import well_scopes
+from . import _seasonal as seasonal
 
 PRODUCTION, WATER = DatasetKind.PRODUCTION, DatasetKind.WATER
 OVERRIDES_KEY = 'wf_status'            # ручные ячейки в настройках проекта: «скважина|сезон» -> {'status': 'idle'|'dry'|'value', 'value': число}
@@ -33,6 +34,19 @@ STATUS_TEXT = {'dry': DRY, 'idle': IDLE, 'none': NONE}
 AGGS = (Option('mean', 'Среднее по замерам сезона (как в «Картах»)'), Option('max', 'Максимум по замерам сезона'))
 WF_UNIT = 'л/1000 м³'
 COLORS = {'bars': '#5B8DB8', 'line': '#C0504D', 'gas': '#16865b'}
+GAS_CHOICES = (
+    Option('selected', 'Отбор выбранных скважин'),
+    Option('object', 'Отбор по всему объекту'),
+    Option('gsp9_withdrawal', 'Отбор ГСП 9'),
+    Option('gsp9_injection', 'Закачка ГСП 9'),
+    Option('gsp4_withdrawal', 'Отбор ГСП 4'),
+    Option('gsp4_injection', 'Закачка ГСП 4'),
+    Option('gsp94_withdrawal', 'Отбор ГСП 9 и ГСП 4'),
+    Option('gsp94_injection', 'Закачка ГСП 9 и ГСП 4'),
+    Option('gsp9_balance', 'Отбор минус закачка ГСП 9'),
+)
+GAS_LABELS = {v.value: v.label for v in GAS_CHOICES}
+GAS_COLORS = ('#16865b', '#a35bb3', '#de8915')
 NOTE = ('Месяц замера относится к сезону отбора с наибольшим числом суток в месяце. Число — водный фактор, л/1000 м³ '
         '(несколько замеров за сезон — среднее по замерам с водой; в параметрах можно выбрать максимум); «сухо» — замеры без воды; '
         '«простой» — замер без значения (ремонт, КРС, обводнение и т.п.) или сезон без суток с расходом газа; «–» — скважина работала, замера нет. '
@@ -223,18 +237,69 @@ def summary_table(summary: pd.DataFrame) -> Table:
     return Table('an-wf-summary', 'Итоги по сезонам', summary[[c.key for c in columns]], columns)
 
 
-def wf_chart(summary: pd.DataFrame, group: str, meas: pd.DataFrame, wells: list[str], top_counts: Mapping[str, Any], top_default: int = 1) -> Chart:
+def seasonal_gas_series(data: Data, summary: pd.DataFrame, keys: list[str]) -> list[tuple[str, list[float], list[str]]]:
+    """По каждому сезону отбора: соответствующие отбор и следующая закачка одного цикла."""
+    if keys == ['selected']:
+        return [('selected', summary.gas_volume.to_numpy(float).tolist(), ['Отбор выбранных скважин за сезон'] * len(summary))]
+    whole = data.unfiltered if data.unfiltered is not None and PRODUCTION in data.unfiltered else data
+    prod = whole[PRODUCTION]
+    ref = whole[DatasetKind.GAS_DB] if DatasetKind.GAS_DB in whole else None
+    seasons = seasonal.season_table(prod, ref, seasonal.SOURCE_AUTO)
+    withdrawal = seasons[seasons.kind.eq('withdrawal')].set_index('period')
+    injections = seasons[seasons.kind.eq('injection')].sort_values('start').drop_duplicates('cycle', keep='last').set_index('cycle')
+    scopes = well_scopes(whole.mapping, prod.well.astype(str).unique().tolist())
+    frame = prod.assign(_scope=prod.well.astype(str).map(scopes))
+    frame = frame[frame._scope.isin(['ГСП 9', 'ГСП 4'])].copy()
+    frame['q'] = pd.to_numeric(frame.q, errors='coerce')
+    frame['q'] = frame.q.where(~frame.get('_excluded', pd.Series(False, index=frame.index)).fillna(False).astype(bool))
+    frame['q'] = frame.q.where(frame.q.ge(0))
+    group_values = frame.groupby(['kind', 'period', '_scope']).q.sum(min_count=1).div(1e6)
+
+    def grouped(kind: str, period: str, groups: tuple[str, ...]) -> float:
+        vals = [group_values.get((kind, period, g), np.nan) for g in groups]
+        return float(sum(vals)) if all(pd.notna(v) for v in vals) else np.nan
+
+    output = []
+    for key in keys:
+        values, tips = [], []
+        for row in summary.itertuples():
+            w = withdrawal.loc[row.season] if row.season in withdrawal.index else None
+            if isinstance(w, pd.DataFrame): w = w.iloc[-1]
+            inj = injections.loc[w.cycle] if w is not None and w.cycle in injections.index else None
+            if isinstance(inj, pd.DataFrame): inj = inj.iloc[-1]
+            w9 = grouped('withdrawal', row.season, ('ГСП 9',))
+            i9 = grouped('injection', inj.period, ('ГСП 9',)) if inj is not None else np.nan
+            if key == 'selected': value = row.gas_volume
+            elif key == 'object': value = w.volume if w is not None else np.nan
+            elif key == 'gsp9_withdrawal': value = w9
+            elif key == 'gsp9_injection': value = i9
+            elif key == 'gsp4_withdrawal': value = grouped('withdrawal', row.season, ('ГСП 4',))
+            elif key == 'gsp4_injection': value = grouped('injection', inj.period, ('ГСП 4',)) if inj is not None else np.nan
+            elif key == 'gsp94_withdrawal': value = grouped('withdrawal', row.season, ('ГСП 9', 'ГСП 4'))
+            elif key == 'gsp94_injection': value = grouped('injection', inj.period, ('ГСП 9', 'ГСП 4')) if inj is not None else np.nan
+            else: value = w9 - i9 if pd.notna(w9) and pd.notna(i9) else np.nan
+            values.append(float(value) if pd.notna(value) else np.nan)
+            pair = f'отбор {row.season}; закачка {inj.period}' if inj is not None else f'отбор {row.season}; парная закачка не найдена'
+            source = f'; источник объекта: {w.source}' if key == 'object' and w is not None else ''
+            tips.append(f'{GAS_LABELS[key]}: {pair}{source}' + ('; нет данных' if pd.isna(value) else ''))
+        output.append((key, values, tips))
+    return output
+
+
+def wf_chart(summary: pd.DataFrame, group: str, meas: pd.DataFrame, wells: list[str], top_counts: Mapping[str, Any],
+             gas_series: list[tuple[str, list[float], list[str]]], top_default: int = 1) -> Chart:
     cats = summary.season.tolist()
     chart = Chart('an-wf-chart', f'Скважины с водой в потоке и максимальный ВФ по сезонам{" · " + group if group else ""}',
                   Axis('Сезон', scale='category', categories=cats), Axis('Скважин с водой', 'шт', from_zero=True, step=1),
-                  y2=Axis('Максимальный ВФ', WF_UNIT, from_zero=True),
-                  y3=Axis('Накопленный отбор за сезон', 'млн м³', from_zero=True, color=COLORS['gas']))
+                  y2=Axis('Максимальный ВФ', WF_UNIT, from_zero=True))
     chart.series.append(Series('Скважин с водой', cats, summary.wet.to_numpy(float), 'bar', color=COLORS['bars']))
     chart.series.append(Series('Максимальный ВФ', cats, summary.wf_max.to_numpy(float), 'line', color=COLORS['line'], markers=True, width=2.2,
                                axis='y2', labels=[f'скв. {w}' if w else '' for w in summary.wf_well]))
-    chart.series.append(Series('Накопленный отбор', cats, summary.gas_volume.to_numpy(float), 'line', color=COLORS['gas'],
-                               markers=True, width=2.2, axis='y3',
-                               labels=['Объём отбора выбранных скважин за сезон'] * len(cats)))
+    for i, (key, values, tips) in enumerate(gas_series):
+        axis = f'y{i + 3}'
+        label = GAS_LABELS[key]
+        setattr(chart, axis, Axis(label, 'млн м³', from_zero=key != 'gsp9_balance', color=GAS_COLORS[i]))
+        chart.series.append(Series(label, cats, np.asarray(values, dtype=float), 'line', group=label, color=GAS_COLORS[i], markers=True, width=2.2, axis=axis, labels=tips))
     selected = meas[meas.well.isin(wells) & meas.season.isin(cats) & meas.wf.gt(0)]
     for season in cats:
         raw_count = top_counts.get(season, top_default)
@@ -262,7 +327,7 @@ class WaterFactorTableModule(Module):
         group='Авторский надзор',
         description='Водный фактор по скважинам и сезонам отбора: число, «сухо» (нет воды), «простой»; график скважин с водой и максимального ВФ.',
         needs=(WATER,),
-        optional=(PRODUCTION,),
+        optional=(PRODUCTION, DatasetKind.GAS_DB),
         order=116,
         save_label='Сохранить вид',
         params=(
@@ -274,6 +339,9 @@ class WaterFactorTableModule(Module):
                   formula='ВФ скважины за сезон = среднее (или максимум) по замерам сезона с ВФ > 0',
                   example='Замеры 10 и 20 л/1000 м³: среднее — 15, максимум — 20',
                   help='В «Картах» в сводках сезона считаются оба; тренд воды — по среднему.'),
+            Param('gas_metrics', 'Дополнительные кривые объёмов (до 3)', 'multi', default=['selected'], options=GAS_CHOICES, section='Вид графика',
+                  empty='без дополнительных осей', help='Выберите до трёх кривых: каждая получит отдельную ось Y. '
+                  'Закачка относится к следующему за отбором сезону того же цикла; разница — отбор минус закачка.'),
             Param('top_default', 'Число максимальных замеров ВФ', 'integer', default=1, minimum=1, maximum=100, section='Вид графика',
                   help='2, 3 и более — показать наибольшие отдельные замеры для каждого сезона; 1 — только прежняя линия максимума.'),
             Param('top_counts', 'Число замеров для отдельных сезонов', 'map', default={}, dynamic=True, depends=('periods',), minimum=1, section='Вид графика',
@@ -330,7 +398,17 @@ class WaterFactorTableModule(Module):
         summary['gas_volume'] = summary.season.map(volume)
         result.tables.append(matrix_table(cells, wells, seasons, f'ВФ по скважинам{" " + group if group else ""}, {seasons[0]} – {seasons[-1]}'))
         raw_meas = measurements(water, spans, deduplicate=False)
-        result.charts.append(wf_chart(summary, group, raw_meas, wells, params.get('top_counts') or {}, params.get('top_default', 1)))
+        keys = params.get('gas_metrics', ['selected'])
+        if len(keys) > 3:
+            raise ParamError('Выберите не более трёх дополнительных кривых: всего доступно пять осей Y.')
+        if len(keys) != len(set(keys)) or any(key not in GAS_LABELS for key in keys):
+            raise ParamError('Проверьте выбранные дополнительные кривые объёмов.')
+        gas = seasonal_gas_series(data, summary, keys) if keys else []
+        result.charts.append(wf_chart(summary, group, raw_meas, wells, params.get('top_counts') or {}, gas, params.get('top_default', 1)))
+        if keys:
+            result.notes.append(Note('Дополнительные объёмы ГСП считаются по всем скважинам указанных групп, независимо от группы таблицы ВФ. '
+                                     'Объём объекта выбирается по правилу «Сезонных показателей». Цикл: отбор и следующая закачка; '
+                                     'разница = отбор − закачка. Отсутствующие данные не считаются нулём.'))
         result.tables.append(summary_table(summary))
         result.tables.append(check_table(cells))
         manual = int(cells.manual.ne('').sum())
