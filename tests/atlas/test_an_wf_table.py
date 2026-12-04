@@ -148,3 +148,80 @@ def test_wf_status_endpoint_saves_to_project_settings(tmp_path):
     assert r.status_code == 200, r.text
     assert projects.manifest(pid)['settings'][wf.OVERRIDES_KEY] == {'31|2023/24': {'status': 'idle'}, '45|2023/24': {'status': 'value', 'value': 12.5}}
     assert client.post(f'/api/projects/{pid}/wf-status', json={'changes': {'31|2023/24': {'manual': 'мусор'}}}).status_code == 400
+
+
+def data_with_cycles():
+    rows = []
+    for kind, period, day, values in (
+        ('withdrawal', '2023/24', '2023-11-01', (10, 20, 30)),
+        ('injection', '2024', '2024-06-01', (7, 8, 1)),
+        ('withdrawal', '2024/25', '2024-11-01', (12, 10, 30)),
+        ('injection', '2025', '2025-06-01', (14, 3, 1)),
+    ):
+        for well, volume in zip(('1', '2', '3'), values):
+            rows.append((well, pd.Timestamp(day), volume * 1e6, kind, period))
+    prod = pd.DataFrame(rows, columns=['well', 'date', 'q', 'kind', 'period'])
+    obs = pd.DataFrame([('1', pd.Timestamp('2023-11-01'), 10.), ('1', pd.Timestamp('2024-11-01'), 15.)],
+                       columns=['well', 'date', 'water_factor_l'])
+    data = Data({DatasetKind.WATER: obs, DatasetKind.PRODUCTION: prod})
+    data.mapping = {'1': {'group': 'ГСП 9'}, '2': {'group': 'ГСП 4'}, '3': {'group': 'ГСП 1'}}
+    return data
+
+
+def test_extra_axes_pair_cycles_and_use_all_groups():
+    data = data_with_cycles()
+    params = {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean',
+              'gas_metrics': ['object', 'gsp94_injection', 'gsp9_balance']}
+    result = wf.WaterFactorTableModule().run(data, params)
+    chart = result.charts[0]
+    assert chart.axis_names() == ['y', 'y2', 'y3', 'y4', 'y5']
+    assert [s.axis for s in chart.series[2:5]] == ['y3', 'y4', 'y5']
+    assert chart.series[2].y.tolist() == pytest.approx([60, 52])
+    assert chart.series[3].y.tolist() == pytest.approx([15, 17])
+    assert chart.series[4].y.tolist() == pytest.approx([3, -2])
+    assert 'закачка 2024' in chart.series[4].labels[0]
+    assert chart.y5.from_zero is False
+
+
+def test_gsp9_and_gsp4_without_missing_as_zero():
+    data = data_with_cycles()
+    data._frames[DatasetKind.PRODUCTION] = data[DatasetKind.PRODUCTION][~((data[DatasetKind.PRODUCTION].well == '2') & (data[DatasetKind.PRODUCTION].period == '2024'))]
+    params = {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean',
+              'gas_metrics': ['gsp9_injection', 'gsp94_withdrawal', 'gsp94_injection']}
+    chart = wf.WaterFactorTableModule().run(data, params).charts[0]
+    assert chart.series[2].y.tolist() == pytest.approx([7, 14])
+    assert chart.series[3].y.tolist() == pytest.approx([30, 22])
+    assert np.isnan(chart.series[4].y[0]) and chart.series[4].y[1] == 17
+    assert 'нет данных' in chart.series[4].labels[0]
+
+
+def test_no_extra_axes_or_too_many():
+    assert run(gas_metrics=[]).charts[0].axis_names() == ['y', 'y2']
+    with pytest.raises(ParamError, match='не более трёх'):
+        run(gas_metrics=['selected', 'object', 'gsp9_injection', 'gsp9_balance'])
+
+
+def test_gsp4_can_also_be_shown_separately():
+    chart = wf.WaterFactorTableModule().run(data_with_cycles(), {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean',
+                                                                  'gas_metrics': ['gsp4_withdrawal', 'gsp4_injection']}).charts[0]
+    assert chart.series[2].y.tolist() == pytest.approx([20, 10])
+    assert chart.series[3].y.tolist() == pytest.approx([8, 3])
+
+
+def test_missing_paired_injection_does_not_use_next_cycle():
+    data = data_with_cycles()
+    prod = data[DatasetKind.PRODUCTION]
+    data._frames[DatasetKind.PRODUCTION] = prod[prod.period.ne('2024')]
+    chart = wf.WaterFactorTableModule().run(data, {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean',
+                                                   'gas_metrics': ['gsp9_injection', 'gsp9_balance']}).charts[0]
+    assert np.isnan(chart.series[2].y[0]) and chart.series[2].y[1] == 14
+    assert np.isnan(chart.series[3].y[0]) and chart.series[3].y[1] == -2
+
+
+def test_object_volume_uses_metering_source():
+    data = data_with_cycles()
+    data._frames[DatasetKind.GAS_DB] = pd.DataFrame({'kind': ['withdrawal'], 'date': [pd.Timestamp('2023-11-01')], 'gas': [99000.]})
+    result = wf.WaterFactorTableModule().run(data, {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean', 'gas_metrics': ['object']})
+    curve = result.charts[0].series[2]
+    assert curve.y.tolist() == pytest.approx([99, 52])
+    assert 'учёта' in curve.labels[0]

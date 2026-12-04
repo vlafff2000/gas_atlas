@@ -47,7 +47,7 @@ export function paramSummary(params: Param[], values: Params, options: Record<st
       const name = p.label.toLowerCase()
       if (!list.length) out.push(`${p.label}: ${p.empty}`)
       else if (all.length > 1 && list.length === all.length) out.push(`${p.label}: все (${all.length})`)
-      else if (list.length <= 3) out.push(list.map(x => p.prefix + x).join(', '))
+      else if (list.length <= 3) out.push(list.map(x => p.prefix + (p.options.find(o => String(o.value) === x)?.label ?? x)).join(', '))
       else out.push(`${name[0].toUpperCase() + name.slice(1)}: ${list.length}${all.length ? ' из ' + all.length : ''}`)
     } else if (p.kind === 'choice') {
       const o = p.options.find(o => o.value === v)
@@ -390,6 +390,13 @@ function HelpMark({ param: p }: { param: Param }) {
 function Field({ param: p, project, value, options, onChange }:
   { param: Param; project: string; value: unknown; options?: string[]; onChange: (v: unknown) => void }) {
   if (p.kind === 'multi') {
+    if (p.name === 'gas_metrics') {
+      const byValue = new Map(p.options.map(o => [String(o.value), o.label]))
+      const byLabel = new Map(p.options.map(o => [o.label, String(o.value)]))
+      return <MultiSelect label={p.label} options={p.options.map(o => o.label)}
+        value={((value as string[]) ?? []).map(v => byValue.get(v) ?? v)}
+        onChange={v => onChange(v.map(label => byLabel.get(label) ?? label))} emptyMeaning={p.empty} />
+    }
     const list = options ?? p.options.map(o => String(o.value))
     return <MultiSelect label={p.label} options={list} value={(value as string[]) ?? []} onChange={onChange}
       loading={p.source !== null && options === undefined} emptyMeaning={p.empty} prefix={p.prefix}
