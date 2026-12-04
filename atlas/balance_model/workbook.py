@@ -14,6 +14,10 @@ def _number(value, cell: str) -> float:
     return float(value)
 
 
+def _blank(value) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
 def _calibration(wb) -> Calibration:
     try:
         model, z = wb['Модель'], wb['Z']
@@ -50,13 +54,15 @@ def read_case(path: Path):
                            None if opening[4] is None else _number(opening[4], 'E18'))
     daily, reference = [], [opening]
     for i, row in enumerate(model_rows[1:], 19):
-        if all(value is None for value in row[:4]):
+        # Даты и шаг могут быть протянуты формулами на годы вперёд. Пустые
+        # расход и замер не образуют сутки исходного ряда и не означают ноль.
+        if _blank(row[2]) and _blank(row[3]):
             continue
         day, step, rate, fact = row[:4]
         if not isinstance(day, date) or step != 1:
             raise ValueError(f'Строка {i}: ожидается дата и шаг в одни сутки')
         daily.append(DailyInput(date.fromisoformat(day.isoformat()[:10]), _number(rate, f'C{i}'),
-                                None if fact is None else _number(fact, f'D{i}')))
+                                None if _blank(fact) else _number(fact, f'D{i}')))
         reference.append(row)
     return calibration, initial, daily, reference
 
