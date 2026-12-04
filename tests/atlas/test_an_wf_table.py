@@ -61,9 +61,50 @@ def test_max_instead_of_mean_and_colors():
 
 def test_chart_counts_wells_with_water_and_max_wf():
     r = run()
-    bars, line = r.charts[0].series
+    bars, line, gas = r.charts[0].series
     assert bars.y.tolist() == [3, 0] and line.y[0] == pytest.approx(44.8) and np.isnan(line.y[1])
     assert r.charts[0].y2 is not None and line.axis == 'y2'
+    assert r.charts[0].y3 is not None and gas.axis == 'y3' and gas.markers
+    assert gas.y.tolist() == pytest.approx([60, 45])
+
+
+def test_add_top_measurements_only_for_chosen_season():
+    result = run(top_counts={'2023/24': 3})
+    points = next(s for s in result.charts[0].series if s.name == 'Замеры ВФ · 2023/24')
+    assert points.x == ['2023/24'] * 3 and points.y.tolist() == [44.8, 20, 10]
+    assert 'скв. 3' in points.labels[0] and '01.2024' in points.labels[1]
+    assert not any(s.name == 'Замеры ВФ · 2024/25' for s in result.charts[0].series)
+    # Линия и таблица продолжают использовать среднее / ручные значения, точки — реальные замеры.
+    assert matrix(result).loc['1', 's0'] == '15'
+
+
+def test_volume_respects_selection_exclusions_and_missing_data():
+    prod = production()
+    prod['_excluded'] = prod.well.eq('2') & prod.period.eq('2023/24')
+    data = Data({DatasetKind.WATER: water(), DatasetKind.PRODUCTION: prod})
+    data.mapping = {w: {'group': 'ГСП 9' if w in '12' else 'ГСП 8'} for w in '12345'}
+    result = wf.WaterFactorTableModule().run(data, {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean'})
+    assert result.charts[0].series[2].y.tolist() == pytest.approx([15, 30])
+
+
+def test_invalid_top_count_rejected():
+    with pytest.raises(ParamError, match='целым числом'):
+        run(top_counts={'2023/24': 2.5})
+
+
+def test_common_count_can_be_overridden_for_one_season():
+    result = run(top_default=3, top_counts={'2023/24': 1})
+    # В другом сезоне положительных замеров нет; у первого настройки отключают дополнительные точки.
+    assert not any(s.name.startswith('Замеры ВФ ·') for s in result.charts[0].series)
+
+
+def test_additional_points_include_multiple_measurements_in_same_month():
+    extra = pd.DataFrame([('1', pd.Timestamp('2024-01-15'), 19., '')], columns=['well', 'date', 'water_factor_l', 'comment'])
+    data = Data({DatasetKind.WATER: pd.concat([water(), extra], ignore_index=True), DatasetKind.PRODUCTION: production()})
+    data.mapping = {w: {'group': 'ГСП 9'} for w in '12345'}
+    result = wf.WaterFactorTableModule().run(data, {'groups': ['ГСП 9'], 'periods': [], 'agg': 'mean', 'top_counts': {'2023/24': 3}})
+    points = next(s for s in result.charts[0].series if s.name == 'Замеры ВФ · 2023/24')
+    assert points.y.tolist() == [44.8, 20, 19] and '15.01.2024' in points.labels[2]
 
 
 def test_manual_override_wins_and_is_reported():
