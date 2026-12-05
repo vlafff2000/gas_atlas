@@ -860,6 +860,10 @@ def routes(projects: Projects) -> list[Route]:
         fitted_response = job.module == 'response' and not for_format
         rendered = job.render(fit=fitted_response)
         result = to_chart(rendered, 'export-' + str(job.module or 'chart'), drawn_only=job.module == 'response', format_keys=for_format)
+        if for_format and job.module == 'response' and form.get('response_zero_y2', True) is True and result.y2 is not None:
+            result.y2.minimum = result.y2.maximum = result.y2.step = None
+            result.y2.from_zero = True
+            result.y2.style['fit'] = 'zero'
         return _chart_json(result if fitted_response else auto_chart(result))
 
     def series(request, body):

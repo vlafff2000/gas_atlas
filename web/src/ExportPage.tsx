@@ -1,3 +1,4 @@
+import { responseZeroFormat } from './responseZero'
 // Раздел «Экспорт» (5.8: app/ui/export_panel.py). Поля формы называются как виджеты 5.8 — шаблоны общие.
 import { UndoButtons, useUndo, useUndoValue, type Undo } from './useUndo'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -666,7 +667,8 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
         const individual = !!name && formatScope === 'chart'
         const doc = individual ? own : fmt.doc
         const update = individual ? (next: FormatDoc) => putChartDoc(name!, next) : fmt.onDoc
-        const example = applyFormat(formatPreview.chart, mergeFormats(fmt.doc, own))
+        const effective = mergeFormats(fmt.doc, own)
+        const example = applyFormat(formatPreview.chart, formatPreview.module === 'response' ? responseZeroFormat(effective, form.response_zero_y2 !== false, formatPreview.chart) : effective)
         return <FormatPane chart={example} element={formatElement} onElement={setFormatElement}
           scope={formatScope} onScope={s => setFormatScope(s === 'chart' ? 'chart' : 'type')}
           scopeLabel={name ? undefined : fmt.label} scopes={name ? [['chart', 'Этот график'], ['type', fmt.label]] : undefined}
@@ -758,7 +760,8 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                   {excludeMode && <div className="note info">Щелкните по измеренной точке, чтобы исключить ее. Расчетные кривые и серые исключенные точки не выбираются.</div>}
                   {liveChart?.name === chart
                     ? <ChartView key={liveChart.chart.id + chart} chart={liveChart.chart} format={{ ...branchFormat(previewModule),
-                      doc: mergeFormats(branchFormat(previewModule).doc, chartDocs[chart]), open: element => {
+                      doc: previewModule === 'response' ? responseZeroFormat(mergeFormats(branchFormat(previewModule).doc, chartDocs[chart]), form.response_zero_y2 !== false, liveChart.chart)
+                        : mergeFormats(branchFormat(previewModule).doc, chartDocs[chart]), open: element => {
                         setFormatElement(element)
                         setFormatScope('type')
                         setFormatPreview({ module: previewModule, chart: liveChart.chart, name: chart })
@@ -1132,6 +1135,8 @@ function ModuleTab({ module, label, adoptPanels, ...F }: FieldProps & {
             options={[['combined', 'Уровень + давление (две шкалы Y)'], ['separate', 'Уровень и давление отдельно']]} />}
         <Select {...F} field="response_view" label="Реагирование: вид графиков" def="separate"
           options={[['separate', 'Уровень и давление отдельно'], ['combined', 'Уровень + давление'], ['level', 'Уровень и Ризб'], ['pressure', 'Давление (с уровнем при наличии Ризб)']]} />
+        <Check {...F} field="response_zero_y2" label="Всегда показывать ноль на оси уровня и Ризб" def />
+        <small className="muted">При включении границы и деления Y2 подбираются автоматически с нулём. Если есть значения обоих знаков, потребуется не менее двух интервалов.</small>
         <Select {...F} field="response_split" label="Реагирование: построение" def="horizon"
           options={[['horizon', 'По горизонтам'], ['all', 'Все вместе'], ['well', 'По скважинам']]} />
       </Section>

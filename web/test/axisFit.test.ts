@@ -116,3 +116,17 @@ test('ось X: числовая подбирается сама по себе, 
   assert.deepEqual(bounds(fitChart({ ...once, x: { ...unfitted(once.x), scale: 'log' } }).x), [null, null, null])      // лог. шкала: подобранное снимается
   assert.equal(fitHint(once.x, true), 'Сейчас: 0…150, шаг 25, делений 6. Данные: 1…150. Причина: нуль рядом с данными — шкала начата от нуля.')
 })
+
+test('реагирование: ноль Y2 сохраняется при конфликтующих ручных настройках', async () => {
+  const { responseZeroFormat } = await import('../src/responseZero.ts')
+  const raw = chart([line([80, 90]), line([-100, 20], { axis: 'y2' })], { id: 'export-response', y2: axis({ inverse: true }) })
+  const doc = { chart: { y_intervals: 1 }, axes: { y2: { min: '10', max: '30', step: '5', log: true } } }
+  const forced = responseZeroFormat(doc, true, raw)
+  const fitted = fitChart(chart([line([80, 90]), line([-100, 20], { axis: 'y2' })],
+    { id: 'export-response', style: forced.chart, y2: axis({ inverse: true, style: forced.axes?.y2 }) }))
+  assert.equal(forced.chart?.y_intervals, 2)
+  assert.equal(forced.axes?.y2?.min, undefined)
+  assert.ok(fitted.y2!.minimum! <= -100 && fitted.y2!.maximum! >= 20)
+  assert.ok(Math.abs((0 - fitted.y2!.minimum!) / fitted.y2!.step! - Math.round((0 - fitted.y2!.minimum!) / fitted.y2!.step!)) < 1e-8)
+  assert.deepEqual(responseZeroFormat(doc, false, raw), doc)
+})

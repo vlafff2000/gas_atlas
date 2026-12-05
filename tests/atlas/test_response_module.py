@@ -96,12 +96,13 @@ def test_charts_match_58(env, view, split):
         assert chart['title'] == fig.layout.title.text + ' · ' + {'level': 'уровень', 'pressure': 'давление',
                                                                     'combined': 'уровень и давление'}[metric]
         assert chart['x']['scale'] == 'time'
-        assert f"{chart['y']['label']}, {chart['y']['unit']}" == fig.layout.yaxis.title.text
+        from atlas.render import axis_title
+        assert axis_title(chart['y']['label'], chart['y']['unit']) == fig.layout.yaxis.title.text
         assert chart['y']['inverse'] == (fig.layout.yaxis.autorange == 'reversed')
         y2 = fig.layout.to_plotly_json().get('yaxis2', {})
         assert (chart['y2'] is not None) == (y2.get('overlaying') == 'y')
         if chart['y2']:
-            assert chart['y2']['inverse'] and f"{chart['y2']['label']}, {chart['y2']['unit']}" == y2['title']['text']
+            assert chart['y2']['inverse'] and axis_title(chart['y2']['label'], chart['y2']['unit']) == y2['title']['text']
         assert len(chart['series']) == len(fig.data)
         for old, new in zip(fig.data, chart['series']):
             assert old.name == new['name'] and old.line.color == new['color']

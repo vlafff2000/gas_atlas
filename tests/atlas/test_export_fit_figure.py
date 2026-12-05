@@ -160,3 +160,45 @@ def test_export_branch_data_limits_are_calculated_for_each_chart():
             assert list(rendered.layout.yaxis.range) == limits
             assert rendered.layout.yaxis.tick0 == limits[0]
             assert rendered.layout.meta['style']['axes']['y']['max'] == limits[1]
+
+
+def _response_surface(values):
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=[1, 2], y=[80, 90], mode='lines', name='Пластовое давление'))
+    fig.add_trace(go.Scatter(x=[1, 2], y=values, mode='lines', name='Уровень / Ризб', yaxis='y2'))
+    fig.update_layout(meta={'module': 'response'}, yaxis2={'overlaying': 'y', 'side': 'right', 'autorange': 'reversed'})
+    return fig
+
+
+def test_response_family_zero_for_positive_negative_and_mixed_data():
+    for values in ([20., 80.], [-120., -70.], [-100., 20.]):
+        plan = ReportPlan([FigureJob('пример', lambda v=values: _response_surface(v), {}, 'response')], {})
+        # Конфликтующие ручные границы и шаг отбрасываются при включенной настройке.
+        form = {'response_zero_y2': True, 'fmt_response_doc': {'axes': {'y2': {'min': '30', 'max': '40', 'step': '2'}}}}
+        job = chart_labels.labelled(plan, form).jobs[0]
+        rendered = job.render()
+        lo, hi = sorted(rendered.layout.yaxis2.range)
+        assert lo <= 0 <= hi and lo <= min(values) and hi >= max(values)
+        step, tick = rendered.layout.yaxis2.dtick, rendered.layout.yaxis2.tick0
+        assert step > 0 and abs((0 - tick) / step - round((0 - tick) / step)) < 1e-8
+        assert rendered.layout.yaxis2.range[0] > rendered.layout.yaxis2.range[1]
+        assert rendered.layout.meta['style']['axes']['y2']['fit'] == 'zero'
+
+
+def test_response_zero_with_one_requested_interval_and_both_signs():
+    plan = ReportPlan([FigureJob('пример', lambda: _response_surface([-100., 20.]), {}, 'response')], {})
+    form = {'response_zero_y2': True, 'fmt_response_doc': {'chart': {'y_intervals': 1}}}
+    fig = chart_labels.labelled(plan, form).jobs[0].render()
+    axis = fig.layout.yaxis2
+    assert sorted(axis.range)[0] < 0 < sorted(axis.range)[1]
+    assert abs((0 - axis.tick0) / axis.dtick - round((0 - axis.tick0) / axis.dtick)) < 1e-8
+    assert (max(axis.range) - min(axis.range)) / axis.dtick == 2
+
+
+def test_response_zero_setting_can_be_disabled_and_other_modules_unaffected():
+    plan = ReportPlan([FigureJob('пример', lambda: _response_surface([20., 80.]), {}, 'response'),
+                       FigureJob('иной', lambda: _response_surface([20., 80.]), {}, 'production')], {})
+    form = {'response_zero_y2': False, 'fmt_response_doc': {'axes': {'y2': {'min': '20', 'max': '90'}}}}
+    jobs = chart_labels.labelled(plan, form).jobs
+    assert sorted(jobs[0].render().layout.yaxis2.range) == [20., 90.]
+    assert 'zero' != jobs[1].render().layout.meta.get('style', {}).get('axes', {}).get('y2', {}).get('fit')

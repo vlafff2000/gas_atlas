@@ -131,7 +131,8 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
     surface = any(field in fields and has_values(part, field) for field in ('p_excess', 'p_wellhead'))
     pressure_axis = metric in ('pressure', 'combined') and pressure_enabled
     dual = pressure_axis and any(has_values(part, field) for field in ('level', 'p_excess', 'p_wellhead'))
-    surface_axis = Axis(EXCESS_AXIS_LABEL if surface else LEVEL_AXIS.label, '' if surface else LEVEL_AXIS.unit, inverse=True)
+    named_surface = surface or dual
+    surface_axis = Axis(EXCESS_AXIS_LABEL if named_surface else LEVEL_AXIS.label, '' if named_surface else LEVEL_AXIS.unit, inverse=True)
     y = PRESSURE_AXIS if pressure_axis else surface_axis
     chart = Chart(chart_id, title, Axis('Дата', scale='time'), y, y2=surface_axis if dual else None)
     if part.empty:

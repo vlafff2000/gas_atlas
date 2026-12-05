@@ -839,10 +839,14 @@ def test_response_export_uses_filtered_series_and_fits_all_axes(env):
             root = ElementTree.fromstring(archive.read(path))
             for index, limits in enumerate(expected, start=2):
                 axis = root.find(f".//svg:g[@id='matplotlib.axis_{index}']", namespace)
-                ticks = [float(t.text.replace(',', '.')) for t in axis.findall('.//svg:text', namespace)[:-1]]
+                import re
+                texts = [t.text or '' for t in axis.findall('.//svg:text', namespace)]
+                ticks = [float(t.replace(',', '.').replace('−', '-')) for t in texts if re.fullmatch(r'[-−]?\d+(?:[,.]\d+)?', t)]
                 assert len(ticks) == 8
                 assert all(v.is_integer() for v in ticks)
                 assert (min(ticks), max(ticks)) == limits
+                if index == 3:
+                    assert 0 in ticks
         chart_data = [archive.read(name) for name in names if name.endswith('.csv')]
         assert chart_data and all(forbidden not in payload for payload in chart_data
                                   for forbidden in (b'123456', b'234567', b'345678'))
@@ -942,3 +946,26 @@ def test_response_export_date_filter_applies_to_object_pressure(env):
     with zipfile.ZipFile(store.path(pid) / 'exports' / result.json()['files'][0]) as archive:
         csv = next(archive.read(name).decode('utf-8-sig') for name in archive.namelist() if name.endswith('.csv'))
         assert '2025-02-01' not in csv and '2025-05-01' not in csv
+
+
+def test_response_zero_setting_reaches_live_preview_and_file(env):
+    client, pid, _, store = env
+    frame = pd.DataFrame({'well': ['31', '31'], 'horizon': ['А', 'А'],
+                          'date': pd.to_datetime(['2025-01-01', '2025-02-01']),
+                          'pressure': [80., 82.], 'level': [-120., -100.], 'p_excess': [5., 8.]})
+    store.commit(pid, frames={'response': frame}, settings=store.manifest(pid)['settings'])
+    root = f'/api/projects/{pid}/export'
+    form = {'modules': ['response'], 'response_wells': ['31'], 'response_view': 'combined', 'response_split': 'well',
+            'response_zero_y2': True, 'fmt_response_doc': {'axes': {'y2': {'min': '30', 'max': '50'}}}, 'formats': ['svg']}
+    charts = client.post(root + '/plan', json={'form': form}).json()['charts']
+    assert len(charts) == 1
+    for for_format in (False, True):
+        reply = client.post(root + '/chart', json={'form': form, 'chart': charts[0]['name'], 'module': 'response', 'for_format': for_format})
+        assert reply.status_code == 200, reply.text
+        axis = reply.json()['y2']
+        assert axis['minimum'] <= -120 and axis['maximum'] >= 8 and axis['minimum'] <= 0 <= axis['maximum']
+        assert '< 0' in axis['label'] and '≥ 0' in axis['label']
+    png = client.post(root + '/preview', json={'form': form, 'chart': charts[0]['name']})
+    assert png.status_code == 200 and png.content.startswith(b'\x89PNG')
+    archive = client.post(root + '/archive', json={'form': form})
+    assert archive.status_code == 200 and not archive.json()['errors']
