@@ -306,7 +306,8 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
     pressure_title = 'Пластовое давление, кгс/см²'
     surface_title = EXCESS_AXIS_LABEL if surface or dual else 'Уровень жидкости, м'
     fig=base(title or well_title(wells),'Дата',pressure_title if pressure_axis else surface_title)
-    fig.update_layout(meta={'module':'response','wells':wells,'horizons':ordered(df.horizon) if 'horizon' in df else [],'metric':metric})
+    fig.update_layout(meta={'module':'response','wells':wells,'horizons':ordered(df.horizon) if 'horizon' in df else [],'metric':metric,
+                            'surface_axis': ('y2' if dual else 'y') if (surface or dual) else None})
     fig.update_xaxes(type='date')
     if df.empty:return fig
     palette=color_map or well_colors(wells)

@@ -304,6 +304,9 @@ def to_plotly(chart: Chart):
                 trace.name = s.look['legend_name']
     module = chart.id.split('-', 1)[0]
     meta: dict = {'module': module}
+    surface_axis = next((name for name, axis in [('y', chart.y), *chart.right_axes()] if axis.surface), None)
+    if surface_axis:
+        meta['surface_axis'] = surface_axis
     if (chart.id.startswith('builder') or chart.style or any(a.style for a in (chart.x, chart.y, *(a for _, a in chart.right_axes())))
             or chart.x.scale == 'time' and (chart.x.minimum is not None or chart.x.maximum is not None)):
         meta['style'] = style_meta(chart)

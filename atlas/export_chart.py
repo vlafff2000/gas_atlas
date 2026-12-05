@@ -67,6 +67,13 @@ def to_chart(fig, chart_id: str = 'export-preview', drawn_only: bool = False, fo
     """``drawn_only`` — без скрытых рядов (``visible`` False или «только в легенде»): то, что попадёт в файл."""
     layout = fig.layout
     x, y = _axis(layout.xaxis), _axis(layout.yaxis)
+    surface = (layout.meta or {}).get('surface_axis') if isinstance(layout.meta, dict) else None
+    if not surface:
+        from .engine.modules.response import EXCESS_AXIS_LABEL
+        surface = next((name for name in ('y', 'y2', 'y3', 'y4', 'y5')
+                        if ('yaxis' if name == 'y' else 'yaxis' + name[1:]) in layout
+                        and _text(getattr(layout, 'yaxis' if name == 'y' else 'yaxis' + name[1:]).title) == EXCESS_AXIS_LABEL), None)
+    y.surface = surface == 'y'
     if layout.xaxis.type is None and any(
         isinstance(next(iter(decode_arrays(t.x)), None), (dt.date, np.datetime64))
         for t in fig.data if getattr(t, 'x', None) is not None
@@ -77,6 +84,7 @@ def to_chart(fig, chart_id: str = 'export-preview', drawn_only: bool = False, fo
         if not any(getattr(t, 'yaxis', None) == name for t in fig.data):
             break
         right[name] = _axis(getattr(layout, 'yaxis' + str(n)))
+        right[name].surface = surface == name
     y2, y3 = right.get('y2'), right.get('y3')
     y4, y5 = right.get('y4'), right.get('y5')
     series = []
