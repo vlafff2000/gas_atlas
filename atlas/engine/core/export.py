@@ -270,7 +270,7 @@ def _surface_axis(ax, right, show_title, fontsize):
         if abs(value) < 1e-10:
             return '0'
         number = old(value, pos).replace('−', '-').lstrip('+')
-        return ('+' if value > 0 else '') + number + (' кгс/см²' if value > 0 else ' м')
+        return ('+' if value > 0 else '') + number
     ax.yaxis.set_major_formatter(FuncFormatter(label))
     lo, hi = sorted(ax.get_ylim())
     if lo <= 0 <= hi:
@@ -288,8 +288,8 @@ def _surface_axis(ax, right, show_title, fontsize):
     width = max((label.get_window_extent(renderer).width for label in labels if label.get_visible()), default=0)
     gap = width * 72 / ax.figure.dpi + 12
     transform = offset_copy(ax.get_yaxis_transform(), fig=ax.figure, x=side * gap, units='points')
-    for start, end, color, text in ((max(lo, 0), hi, pressure, 'Давление Ризб / Руст'),
-                                    (lo, min(hi, 0), level, 'Уровень жидкости')):
+    for start, end, color, text in ((max(lo, 0), hi, pressure, 'Давление Ризб / Руст, кгс/см²'),
+                                    (lo, min(hi, 0), level, 'Уровень жидкости, м')):
         if end <= start:
             continue
         ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=color, linewidth=.7, clip_on=False)

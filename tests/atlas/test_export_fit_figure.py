@@ -220,7 +220,8 @@ def test_response_signed_surface_axis_export_labels_and_units():
     svg = figure_bytes(fit_figure(fig), 'svg', dpi=150, width_mm=220)
     root = ET.fromstring(svg)
     texts = [''.join(t.itertext()) for t in root.findall('.//{http://www.w3.org/2000/svg}text')]
-    assert 'Давление Ризб / Руст' in texts and 'Уровень жидкости' in texts
-    assert any(t.startswith('+') and 'кгс/см²' in t for t in texts)
-    assert any(t.startswith('-') and t.endswith(' м') for t in texts)
+    assert 'Давление Ризб / Руст, кгс/см²' in texts and 'Уровень жидкости, м' in texts
+    assert any(t.startswith('+') and t[1:].isdigit() for t in texts)
+    assert any(t.startswith('-') and t[1:].isdigit() for t in texts)
+    assert not any(t.startswith(('+', '-')) and ('кгс/см²' in t or t.endswith(' м')) for t in texts)
     assert '0' in texts
