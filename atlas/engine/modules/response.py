@@ -16,7 +16,7 @@ def statistics(df):
 
 EXCESS_LABEL = 'Ризб'
 EXCESS_COLOR = '#828600'
-EXCESS_AXIS_LABEL = 'Уровень жидкости, м / Ризб и Руст, кгс/см²'
+EXCESS_AXIS_LABEL = 'Уровень жидкости (< 0), м\nРизб и Руст (≥ 0), кгс/см²'
 WELLHEAD_LABEL = 'Руст'
 WELLHEAD_COLOR = '#E85D04'
 RESPONSE_FIELDS = ('level', 'pressure', 'p_excess', 'p_wellhead')

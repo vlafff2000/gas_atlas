@@ -131,8 +131,10 @@ def apply(figure, cfg: Mapping[str, str]):
 class LabelledJob:
     """Задание на график с подписями: всё остальное (имя, модуль) берётся у исходного."""
 
-    def __init__(self, job, cfg: Mapping[str, str], format: Optional[Mapping[str, Any]] = None, branch: Optional[Mapping[str, Any]] = None):
+    def __init__(self, job, cfg: Mapping[str, str], format: Optional[Mapping[str, Any]] = None, branch: Optional[Mapping[str, Any]] = None,
+                 response_zero_y2: bool = False):
         self._job, self._cfg, self._format, self._branch = job, cfg, format, branch
+        self._response_zero_y2 = response_zero_y2
 
     def __getattr__(self, name):
         if name.startswith('_'):        # до разбора при передаче процессу ``_job`` ещё нет: без этой проверки — бесконечная рекурсия
@@ -148,6 +150,30 @@ class LabelledJob:
         if self._branch:
             from .export_chart import apply_branch_format
             figure = apply_branch_format(figure, self._branch)
+        if self._response_zero_y2 and any(getattr(trace, 'yaxis', None) == 'y2' for trace in figure.data):
+            # Семейная настройка сильнее ручных границ и шага Y2: иначе ноль может исчезнуть.
+            meta = copy.deepcopy(figure.layout.meta) if isinstance(figure.layout.meta, dict) else {}
+            axes = meta.setdefault('style', {}).setdefault('axes', {})
+            axis = axes.setdefault('y2', {})
+            for key in ('min', 'max', 'step', 'major', 'log', 'scale', 'break_lo', 'break_hi'):
+                axis.pop(key, None)
+            axis['fit'] = 'zero'
+            legacy = meta.get('format', {}).get('axes', {}).get('y2', {})
+            for key in ('min', 'max', 'step', 'major'):
+                legacy.pop(key, None)
+            chart = meta['style'].setdefault('chart', {})
+            if chart.get('y_intervals') == 1:
+                # Одним интервалом нельзя одновременно охватить оба знака и подписать ноль.
+                from .engine.core.export import decode_arrays
+                import math
+                from numbers import Real
+                values = [float(v) for trace in figure.data if getattr(trace, 'yaxis', None) == 'y2' and trace.visible not in (False, 'legendonly') and trace.y is not None
+                          for v in decode_arrays(trace.y) if isinstance(v, Real) and math.isfinite(float(v))]
+                if values and min(values) < 0 < max(values):
+                    chart['y_intervals'] = 2
+            figure.layout.meta = meta
+            figure.layout.yaxis2.type = 'linear'
+            figure.layout.yaxis2.rangemode = 'tozero'
         return fit_figure(figure) if fit else figure      # шкалы — после оформления: ручное сильнее подбора
 
 
@@ -165,5 +191,6 @@ def labelled(plan, form: Mapping[str, Any], prefix: str = ''):
         look = chart_format.for_module(formats, module)
         if getattr(job, 'name', None) in own:
             look = chart_format.merge(look or chart_format.common(form), own[job.name])
-        jobs.append(LabelledJob(job, cfgs.get(module, {}), look, merge_formats(documents.get(module), individual.get(prefix + job.name))))      # и без подписей: шкалы подбираются общей функцией (fit_figure)
+        jobs.append(LabelledJob(job, cfgs.get(module, {}), look, merge_formats(documents.get(module), individual.get(prefix + job.name)),
+                                response_zero_y2=module == 'response' and form.get('response_zero_y2', True) is True))
     return replace(plan, jobs=jobs)
