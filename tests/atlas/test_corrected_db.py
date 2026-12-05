@@ -74,3 +74,35 @@ def test_build_keeps_empty_dataset_headers():
     book = pd.read_excel(io.BytesIO(corrected_db.workbook({DatasetKind.PRODUCTION: corrected_db.dataset_frame(frame, DatasetKind.PRODUCTION, {})})),
                          sheet_name=None)
     assert list(book['Отбор и закачка'].columns) == ['Скважина', 'Дата', 'Q', 'Тип']
+
+
+def test_response_export_with_gis_and_repairs(project):
+    """Реальные необязательные наборы содержат двоеточия в названиях листов Excel."""
+    _, pid, root = project
+    projects = Projects(root / 'storage')
+    dates = pd.to_datetime(['2024-03-30'])
+    frames = {
+        'gis_thermobaric': pd.DataFrame({'well': ['31'], 'date': dates, 'depth_m': [740.], 'pressure_kgs': [70.]}),
+        'gis_filling': pd.DataFrame({'well': ['31'], 'date': dates, 'fill': ['вода']}),
+        'gis_annotations': pd.DataFrame({'well': ['31'], 'date': dates, 'kind': ['замер'], 'text': ['ГИС']}),
+        'krs_plan': pd.DataFrame({'well': ['31'], 'year': [2024], 'codes': ['КР']}),
+        'gis_packs': pd.DataFrame({'well': ['31'], 'date': dates, 'pack': ['A'], 'h_eff_m': [2.], 'kg_avg': [.5], 'gvk_abs_m': [-700.]}),
+    }
+    _, original = projects.store.load(pid)
+    projects.store.commit(pid, frames={**original, **frames}, settings=projects.store.manifest(pid)['settings'])
+    client = TestClient(create_app(Projects(root / 'storage')))
+    reply = client.get(f'/api/projects/{pid}/corrected-db', params={'module': 'response'})
+    assert reply.status_code == 200, reply.text
+    sheets = pd.read_excel(io.BytesIO(reply.content), sheet_name=None)
+    assert {'Реагирование горизонтов', 'ГИС_ термобарика', 'ГИС_ заполнение ствола',
+            'ГИС_ пометки отчётов', 'КРС_ план и выполнение КР', 'ГИС_ пачки'} <= set(sheets)
+    assert len(sheets['ГИС_ термобарика']) == 1
+    assert sheets['Реагирование горизонтов']['Уровень'].isna().any()
+
+
+def test_sheet_names_are_unique_and_valid_after_truncation():
+    used = set()
+    names = [corrected_db.sheet_name(x, used) for x in ('ГИС: тест', 'ГИС/ тест', 'а' * 40, 'А' * 40)]
+    assert len({name.casefold() for name in names}) == len(names)
+    assert all(len(name) <= 31 and not any(c in name for c in r'[]:*?/\\') for name in names)
+    assert names[:2] == ['ГИС_ тест', 'ГИС_ тест (2)']
