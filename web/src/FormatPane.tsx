@@ -220,7 +220,7 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
             {(axis?.scale === 'value' || axis?.scale === 'log' || axis?.scale === 'time') && <AxisScaleFields id={axisName} value={doc.axes?.[axisName] ?? {}} set={setAxis} time={axis.scale === 'time'} inverseBase={axis.inverse} axis={axis} />}
             {axisName !== 'x' && axis?.scale === 'value' && <Num label="Число основных интервалов на всех осях Y"
               value={doc.chart?.y_intervals} min={1} max={150} onChange={v => setChart({ y_intervals: v === undefined ? undefined : Math.round(v) })} />}
-            <AxisStyleFields value={doc.axes?.[axisName] ?? {}} set={setAxis} time={axis?.scale === 'time'} categories={axisName === 'x' && axis?.scale === 'category' ? axis.categories ?? undefined : undefined} />
+            <AxisStyleFields value={doc.axes?.[axisName] ?? {}} set={setAxis} time={axis?.scale === 'time'} surface={axis?.surface} categories={axisName === 'x' && axis?.scale === 'category' ? axis.categories ?? undefined : undefined} />
             {(axis?.scale === 'value' || axis?.scale === 'time') && <FormatGroup title="Разрыв оси">
               <div className="cs-row">
                 <Commit label="Вырезать от" value={doc.axes?.[axisName]?.break_from} placeholder={axis.scale === 'time' ? 'дд.мм.гггг' : 'число'} onChange={v => setAxis({ break_from: v || undefined })} />

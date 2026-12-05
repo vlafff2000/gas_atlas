@@ -356,7 +356,7 @@ export function AxisScaleFields({ id, value: f, set, time, inverseBase, axis }: 
 }
 
 /** Оформление оси: линия, деления, подписи, единицы, название. Границы и шаг — у вызывающего (в конструкторе — свои поля). */
-export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit<AxisStyle, 'minor_step' | 'cross'> & { color?: string }> & { time?: boolean; categories?: string[] }) {
+export function AxisStyleFields({ value: f, set, time, categories, surface }: Setter<Omit<AxisStyle, 'minor_step' | 'cross'> & { color?: string }> & { time?: boolean; categories?: string[]; surface?: boolean }) {
   const rename = (name: string, text: string) => {
     const next = { ...(f.category_names ?? {}) }
     if (text) next[name] = text; else delete next[name]
@@ -403,13 +403,31 @@ export function AxisStyleFields({ value: f, set, time, categories }: Setter<Omit
         <Flag label="Показывать название оси" value={f.title_visible !== false} onChange={v => set({ title_visible: v })} />
         <div className="cs-row">
           <Num label="Размер" value={f.title_size} min={5} max={30} onChange={v => set({ title_size: v })} />
-          <Choice label="Положение" value={f.title_place} options={PLACES} onChange={v => set({ title_place: v })} />
+          {!surface && <Choice label="Положение" value={f.title_place} options={PLACES} onChange={v => set({ title_place: v })} />}
         </div>
         <div className="cs-row">
           <Flag label="Жирный" value={f.title_bold} onChange={v => set({ title_bold: v || undefined })} />
           <Flag label="Курсив" value={f.title_italic} onChange={v => set({ title_italic: v || undefined })} />
         </div>
       </FormatGroup>
+      {surface && (['pressure', 'level'] as const).map(part => {
+        const key = `surface_${part}` as const
+        const pressure = part === 'pressure'
+        return <FormatGroup key={part} title={pressure ? 'Подпись давления' : 'Подпись уровня жидкости'}>
+          <Flag label="Показывать подпись" value={f[`${key}_visible`] !== false} onChange={v => set({ [`${key}_visible`]: v })} />
+          <Commit label="Текст" value={f[`${key}_title`]} placeholder={pressure ? 'Давление Ризб / Руст, кгс/см²' : 'Уровень жидкости, м'} onChange={v => set({ [`${key}_title`]: v || undefined })} />
+          <Choice label="Шрифт" value={f[`${key}_font`]} options={FONT_OPTIONS} onChange={v => set({ [`${key}_font`]: v })} auto="как у оси" />
+          <div className="cs-row">
+            <Num label="Размер" value={f[`${key}_size`]} min={5} max={30} onChange={v => set({ [`${key}_size`]: v })} />
+            <Num label="Поворот, °" value={f[`${key}_rotation`]} min={-180} max={180} onChange={v => set({ [`${key}_rotation`]: v })} />
+            <Color label="Цвет" value={f[`${key}_color`]} onChange={v => set({ [`${key}_color`]: v })} />
+          </div>
+          <div className="cs-row">
+            <Flag label="Жирный" value={f[`${key}_bold`]} onChange={v => set({ [`${key}_bold`]: v })} />
+            <Flag label="Курсив" value={f[`${key}_italic`]} onChange={v => set({ [`${key}_italic`]: v })} />
+          </div>
+        </FormatGroup>
+      })}
     </>
   )
 }

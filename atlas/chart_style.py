@@ -166,6 +166,11 @@ AXIS_FMT = {'color': 'color', 'decimals': ('int', 0, 8), 'date_format': DATE_FOR
             'fit': FITS,
             # подписи категорий оси X: переименование («было» -> «стало») и перенос по ширине в знаках (atlas/category_labels.py)
             'category_names': 'names', 'category_wrap': ('int', 0, 80)}
+for _part in ('pressure', 'level'):
+    AXIS_FMT.update({f'surface_{_part}_title': 'text', f'surface_{_part}_color': 'color',
+                     f'surface_{_part}_font': FONTS, f'surface_{_part}_size': ('num', 5, 30),
+                     f'surface_{_part}_rotation': ('num', -180, 180), f'surface_{_part}_visible': 'bool',
+                     f'surface_{_part}_bold': 'bool', f'surface_{_part}_italic': 'bool'})
 AXIS_STYLE_KEYS = tuple(k for k in AXIS_FMT if k != 'color')     # что из настроек оси ложится в ``Axis.style`` (цвет — в ``Axis.color``)
 AXIS_SCALE_KEYS = ('min', 'max', 'step', 'minor_step', 'calendar_step_n', 'calendar_minor_step_n', 'cross', 'break_from', 'break_to')  # границы и деления: текст, проверяется по виду оси (``bound``)
 CHART_FMT = {'title_visible': 'bool', 'y_fit': FITS, 'y_intervals': ('int', 1, 150), 'title_font': FONTS, 'title_size': ('num', 6, 48), 'title_bold': 'bool', 'title_color': 'color', 'title_align': ALIGNS,

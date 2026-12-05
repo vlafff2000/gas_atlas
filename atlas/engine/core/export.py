@@ -260,10 +260,11 @@ def figure_bytes(fig,fmt='png',*args,**kwargs):
         return _figure_bytes(fig,fmt,*args,**kwargs)
 
 
-def _surface_axis(ax, right, show_title, fontsize):
+def _surface_axis(ax, name, spec, fontsize):
     """Разные единицы и подписи выше и ниже нуля для оси уровня и давления."""
     from matplotlib.ticker import FuncFormatter
     from matplotlib.transforms import offset_copy
+    right = name != 'y'
     pressure, level = '#1684c2', '#07977d'
     old = ax.yaxis.get_major_formatter()
     def label(value, pos):
@@ -275,11 +276,14 @@ def _surface_axis(ax, right, show_title, fontsize):
     lo, hi = sorted(ax.get_ylim())
     if lo <= 0 <= hi:
         ax.axhline(0, color='#7c8790', linewidth=.8, linestyle='--', zorder=1)
+    from ..modules.response import EXCESS_AXIS_LABEL
+    title = ax.yaxis.label.get_text()
+    shared = [part.strip() for part in title.split('\n') if part.strip()] if title != EXCESS_AXIS_LABEL else []
     ax.set_ylabel('')
     for tick, value in zip(ax.yaxis.get_major_ticks(), ax.get_yticks()):
-        color = pressure if value > 0 else level if value < 0 else '#555555'
+        color = spec.get('color') or (pressure if value > 0 else level if value < 0 else '#555555')
         tick.label1.set_color(color); tick.label2.set_color(color)
-    if not show_title:
+    if spec.get('title_visible') is False:
         return
     side = 1 if right else -1
     ax.figure.canvas.draw()
@@ -288,20 +292,34 @@ def _surface_axis(ax, right, show_title, fontsize):
     width = max((label.get_window_extent(renderer).width for label in labels if label.get_visible()), default=0)
     gap = width * 72 / ax.figure.dpi + 12
     transform = offset_copy(ax.get_yaxis_transform(), fig=ax.figure, x=side * gap, units='points')
-    for start, end, color, text in ((max(lo, 0), hi, pressure, 'Давление Ризб / Руст, кгс/см²'),
-                                    (lo, min(hi, 0), level, 'Уровень жидкости, м')):
+    for part, start, end, default_color, default_text in (('pressure', max(lo, 0), hi, pressure, 'Давление Ризб / Руст, кгс/см²'),
+                                                          ('level', lo, min(hi, 0), level, 'Уровень жидкости, м')):
         if end <= start:
             continue
+        prefix = 'surface_' + part + '_'
+        if spec.get(prefix + 'visible') is False:
+            continue
+        color = spec.get(prefix + 'color') or spec.get('color') or default_color
+        shared_part = shared[-1] if part == 'pressure' and shared else shared[0] if part == 'level' and len(shared) > 1 else None
+        text = mpl_text(spec.get(prefix + 'title') or shared_part or default_text)
         ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=color, linewidth=.7, clip_on=False)
         for value in (start, end):
             ax.annotate('', xy=(1 if right else 0, value), xycoords=transform, xytext=(-side * 5, 0),
                         textcoords='offset points', arrowprops={'arrowstyle': '-', 'color': color, 'lw': .7}, annotation_clip=False)
         text_transform = offset_copy(transform, fig=ax.figure, x=side * 10, units='points')
         height_pt = abs(end - start) / max(hi - lo, 1e-12) * ax.bbox.height * 72 / ax.figure.dpi
-        size = min(fontsize, max(6, (height_pt - 6) / (len(text) * .55)))
-        if height_pt >= 30:
-            ax.text(1 if right else 0, (start + end) / 2, text, transform=text_transform, rotation=90,
-                    ha='center', va='center', color=color, fontsize=size, clip_on=False)
+        size = spec.get(prefix + 'size', spec.get('title_size'))
+        if size is None:
+            size = min(fontsize, max(6, (height_pt - 6) / (max(1, len(text)) * .55)))
+        if height_pt > 0:
+            from .fonts import family_for
+            font = spec.get(prefix + 'font') or spec.get('font')
+            artist = ax.text(1 if right else 0, (start + end) / 2, text, transform=text_transform,
+                             rotation=spec.get(prefix + 'rotation', 90), ha='center', va='center', color=color,
+                             fontsize=size, clip_on=False, fontfamily=family_for(font) if font else None,
+                             fontweight='bold' if spec.get(prefix + 'bold', spec.get('title_bold')) else 'normal',
+                             fontstyle='italic' if spec.get(prefix + 'italic', spec.get('title_italic')) else 'normal')
+            mark(artist, f'axis-title:{name}:{part}', axis=name)
 
 
 def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=False,font='times',font_size=None,look='default',scene=None):
@@ -500,9 +518,9 @@ def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=Fals
             from ..modules.response import EXCESS_AXIS_LABEL
             for name, target in [('y', ax), *rights.items()]:
                 layout = getattr(fig.layout, 'yaxis' if name == 'y' else 'yaxis' + name[1:])
-                if layout.title.text == EXCESS_AXIS_LABEL:
+                if (fig.layout.meta or {}).get('surface_axis') == name or layout.title.text == EXCESS_AXIS_LABEL:
                     spec = ((fig.layout.meta or {}).get('style') or {}).get('axes', {}).get(name, {})
-                    _surface_axis(target, name != 'y', spec.get('title_visible') is not False, base)
+                    _surface_axis(target, name, spec, base)
             for top in overlays.values():sync(bases[id(top)],top)
             moves=((fig.layout.meta.get('style') or {}).get('chart') or {}).get('elements') if isinstance(fig.layout.meta,dict) else None
             missing=[]
