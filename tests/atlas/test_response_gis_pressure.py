@@ -55,6 +55,22 @@ def test_gis_tables_and_manual_exclusion_recalculates(env):
     assert 'один замер' in next(t for t in again['tables'] if t['id'] == 'gis-pressure')['rows'][5][0]
 
 
+def test_gis_derived_point_can_be_excluded_and_restored_without_removing_raw_measurements(env):
+    client, pid = env
+    [series] = gis_series(run(client, pid, view='pressure', split='well'))
+    assert series['dataset'] == 'gis_thermobaric' and len(series['ids']) == 1
+    point = series['ids'][0]
+    endpoint = f'/api/projects/{pid}/exclusions'
+    response = client.post(endpoint, json={'dataset': series['dataset'], 'add': [point]})
+    assert response.status_code == 200 and response.json()['added'] == 1, response.text
+    filtered = run(client, pid, view='pressure', split='well')
+    assert gis_series(filtered) == []
+    assert next(t for t in filtered['tables'] if t['id'] == 'points-gis')['count'] == 2
+    response = client.post(endpoint, json={'dataset': series['dataset'], 'remove': [point]})
+    assert response.status_code == 200 and response.json()['removed'] == 1, response.text
+    assert gis_series(run(client, pid, view='pressure', split='well'))[0]['y'] == [74.0]
+
+
 def test_switch_off_and_custom_depth(env):
     client, pid = env
     assert gis_series(run(client, pid, view='pressure', split='well', gis_pressure=False)) == []

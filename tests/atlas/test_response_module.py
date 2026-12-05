@@ -192,7 +192,7 @@ def test_click_exclusion_of_pressure_keeps_level_and_is_seen_by_58(env):
     row = shown['response'][shown['response']['_point_id'] == point.rsplit(':', 1)[0]].iloc[0]
     assert np.isnan(row.pressure) and not np.isnan(row.level)        # 5.8 видит исключение давления, уровень цел
     after = run(client, pid, wells=['31'], view='pressure', split='well')['charts'][0]['series'][0]
-    assert after['y'][3] is None
+    assert point not in after['ids'] and None not in after['y']
     pressure = table(run(client, pid, wells=['31']), 'points-pressure')
     assert pressure['action']['checked'][pressure['action']['ids'].index(point)]
 
@@ -314,10 +314,14 @@ def test_curve_breaks_after_long_pause():
     dates = pd.Series(pd.to_datetime(['2024-01-01', '2024-01-20', '2024-09-01', '2024-09-10', '2024-09-15']))
     values = pd.Series([1.0, 2.0, 3.0, 4.0, np.nan])
     x, y, ids, labels = with_gaps(dates, values, list('abcde'), list('vwxyz'), 120)
-    assert len(x) == 6 and np.isnan(y[2]) and y[1] == 2.0 and y[3] == 3.0       # пустая точка между 20.01 и 01.09
-    assert ids == ['a', 'b', '', 'c', 'd', 'e'] and labels == list('vw') + [''] + list('xyz')
-    assert len(with_gaps(dates, values, None, list('vwxyz'), 0)[0]) == 5
-    assert len(with_gaps(dates, values, None, list('vwxyz'), 400)[0]) == 5
+    assert len(x) == 5 and np.isnan(y[2]) and y[1] == 2.0 and y[3] == 3.0       # пустая точка между 20.01 и 01.09
+    assert ids == ['a', 'b', '', 'c', 'd'] and labels == list('vw') + [''] + list('xy')
+    assert len(with_gaps(dates, values, None, list('vwxyz'), 0)[0]) == 4
+    assert len(with_gaps(dates, values, None, list('vwxyz'), 400)[0]) == 4
+    dates = pd.Series(pd.to_datetime(['2024-01-01', '2024-01-11', '2024-01-21']))
+    values = pd.Series([1., np.nan, 3.])
+    assert with_gaps(dates, values, ['a', 'b', 'c'], ['', '', ''], 20)[1].tolist() == [1., 3.]
+    assert np.isnan(with_gaps(dates, values, ['a', 'b', 'c'], ['', '', ''], 19)[1][1])
 
 
 def test_object_pressure_curve_one_source_per_horizon():
@@ -432,7 +436,7 @@ def test_module_downloads_omit_excluded_measurements(env, monkeypatch):
     result = client.post(f'/api/projects/{pid}/exclusions', json={'dataset': 'response', 'add': [point]})
     assert result.status_code == 200 and result.json()['added'] == 1
     after = run(client, pid, **params)['charts'][0]
-    assert after['series'][0]['y'] == [50, 51, None, 53, 54]
+    assert after['series'][0]['y'] == [50, 51, 53, 54]
 
     rendered = []
     figure_bytes = render.figure_bytes
@@ -452,7 +456,7 @@ def test_module_downloads_omit_excluded_measurements(env, monkeypatch):
         assert archive.namelist()
     assert len(rendered) == 2
     for values in rendered:
-        assert np.allclose(values, [50, 51, np.nan, 53, 54], equal_nan=True)
+        assert np.allclose(values, [50, 51, 53, 54], equal_nan=True)
 
 
 def test_long_module_series_keeps_exclusions_in_full_resolution_export(env):
@@ -469,11 +473,32 @@ def test_long_module_series_keeps_exclusions_in_full_resolution_export(env):
     assert r.status_code == 200 and r.json()['added'] == 1
     chart = run(client, pid, **params)['charts'][0]
     series = chart['series'][0]
-    assert series['total'] == 5100 and len(series['y']) < 5100
+    assert series['total'] == 5099 and len(series['y']) < 5099
     assert 999999 not in series['y']
     body = {'project': pid, 'params': params, 'target': 'chart', 'id': chart['id'], 'format': 'csv'}
     download = client.post('/api/modules/response/export', json=body)
     assert download.status_code == 200, download.text
     exported = pd.read_csv(io.BytesIO(download.content), sep=';', decimal=',')
-    assert len(exported) == 5100
-    assert pd.isna(exported.loc[2500, 'Y']) and 999999 not in exported['Y'].values
+    assert len(exported) == 5099
+    assert 999999 not in exported['Y'].values
+
+
+def test_excluded_measurement_is_joined_or_broken_by_gap_in_module_and_export(env):
+    client, pid, projects = env
+    dates = pd.to_datetime(['2024-01-01', '2024-01-11', '2024-01-21'])
+    frame = pd.DataFrame({'well': '31', 'horizon': 'А', 'date': dates,
+                          'pressure': [50., 51., 52.], 'level': [10., 11., 12.]})
+    projects.store.commit(pid, frames={'response': frame}, settings=projects.store.manifest(pid)['settings'])
+    point = projects.data(pid).raw[RESPONSE].iloc[1]['_point_id'] + ':pressure'
+    assert client.post(f'/api/projects/{pid}/exclusions', json={'dataset': 'response', 'add': [point]}).json()['added'] == 1
+    root = f'/api/projects/{pid}/export'
+    for days, expected in ((19, [50., None, 52.]), (20, [50., 52.]), (0, [50., 52.])):
+        params = {'wells': ['31'], 'view': 'pressure', 'split': 'well', 'gap_days': days}
+        series = run(client, pid, **params)['charts'][0]['series'][0]
+        assert series['y'] == expected
+        form = {'modules': ['response'], 'response_wells': ['31'], 'response_view': 'pressure',
+                'response_split': 'well', 'response_gap_days': days, 'formats': ['svg']}
+        plan = client.post(root + '/plan', json={'form': form}).json()
+        chart = client.post(root + '/chart', json={'form': form, 'chart': plan['charts'][0]['name']})
+        assert chart.status_code == 200, chart.text
+        assert chart.json()['series'][0]['y'] == expected

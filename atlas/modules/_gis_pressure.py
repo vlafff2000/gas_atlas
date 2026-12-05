@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 from typing import Any
+import base64
 
 import numpy as np
 import pandas as pd
@@ -27,6 +28,29 @@ EXTRAPOLATE_M = 150.0         # дальше от ближайшего заме�
 GAP_WARN_M = 250.0            # расстояние между опорными точками больше — «проверить»
 LIQUID = ('вода', 'жидкость')
 COLUMNS = ['well', 'date', 'pressure', 'method', 'check', 'reason', 'depth1', 'p1', 'depth2', 'p2', 'rho', 'fill']
+
+
+def derived_point_id(well, date):
+    """Идентификатор рассчитанного давления исследования, а не отдельных замеров по глубине."""
+    encoded = base64.urlsafe_b64encode(str(well).encode('utf-8')).decode('ascii').rstrip('=')
+    return f'gis_thermobaric:derived:{encoded}:{pd.Timestamp(date):%Y-%m-%d}'
+
+
+def derived_point_entry(frame, identifier, reason):
+    prefix = 'gis_thermobaric:derived:'
+    if not identifier.startswith(prefix) or frame is None or frame.empty:
+        return None
+    try:
+        encoded, date = identifier[len(prefix):].rsplit(':', 1)
+        well = base64.urlsafe_b64decode(encoded + '=' * (-len(encoded) % 4)).decode('utf-8')
+        date = pd.Timestamp(date)
+    except (ValueError, UnicodeError, TypeError):
+        return None
+    rows = frame[frame.well.astype(str).eq(well) & pd.to_datetime(frame.date).eq(date)]
+    if rows.empty or identifier != derived_point_id(well, date):
+        return None
+    return {'id': identifier, 'module': 'gis_thermobaric', 'metric': 'gis_pressure', 'well': well,
+            'date': date.isoformat(), 'reason': reason, 'method': 'Приведённое давление ГИС'}
 
 
 def _num(value: Any) -> float | None:

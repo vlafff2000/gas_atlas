@@ -1136,6 +1136,7 @@ function ModuleTab({ module, label, adoptPanels, ...F }: FieldProps & {
         <Select {...F} field="response_view" label="Реагирование: вид графиков" def="separate"
           options={[['separate', 'Уровень и давление отдельно'], ['combined', 'Уровень + давление'], ['level', 'Уровень и Ризб'], ['pressure', 'Давление (с уровнем при наличии Ризб)']]} />
         <Check {...F} field="response_zero_y2" label="Всегда показывать ноль на оси уровня и Ризб" def />
+        <Num {...F} field="response_gap_days" label="Прерывать кривую при паузе более, сут (0 — не прерывать)" def={120} min={0} max={3650} />
         <small className="muted">При включении границы и деления Y2 подбираются автоматически с нулём. Если есть значения обоих знаков, потребуется не менее двух интервалов.</small>
         <Select {...F} field="response_split" label="Реагирование: построение" def="horizon"
           options={[['horizon', 'По горизонтам'], ['all', 'Все вместе'], ['well', 'По скважинам']]} />
