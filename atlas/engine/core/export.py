@@ -260,6 +260,50 @@ def figure_bytes(fig,fmt='png',*args,**kwargs):
         return _figure_bytes(fig,fmt,*args,**kwargs)
 
 
+def _surface_axis(ax, right, show_title, fontsize):
+    """Разные единицы и подписи выше и ниже нуля для оси уровня и давления."""
+    from matplotlib.ticker import FuncFormatter
+    from matplotlib.transforms import offset_copy
+    pressure, level = '#1684c2', '#07977d'
+    old = ax.yaxis.get_major_formatter()
+    def label(value, pos):
+        if abs(value) < 1e-10:
+            return '0'
+        number = old(value, pos).replace('−', '-').lstrip('+')
+        return ('+' if value > 0 else '') + number + (' кгс/см²' if value > 0 else ' м')
+    ax.yaxis.set_major_formatter(FuncFormatter(label))
+    lo, hi = sorted(ax.get_ylim())
+    if lo <= 0 <= hi:
+        ax.axhline(0, color='#7c8790', linewidth=.8, linestyle='--', zorder=1)
+    ax.set_ylabel('')
+    for tick, value in zip(ax.yaxis.get_major_ticks(), ax.get_yticks()):
+        color = pressure if value > 0 else level if value < 0 else '#555555'
+        tick.label1.set_color(color); tick.label2.set_color(color)
+    if not show_title:
+        return
+    side = 1 if right else -1
+    ax.figure.canvas.draw()
+    renderer = ax.figure.canvas.get_renderer()
+    labels = ax.get_yticklabels()
+    width = max((label.get_window_extent(renderer).width for label in labels if label.get_visible()), default=0)
+    gap = width * 72 / ax.figure.dpi + 12
+    transform = offset_copy(ax.get_yaxis_transform(), fig=ax.figure, x=side * gap, units='points')
+    for start, end, color, text in ((max(lo, 0), hi, pressure, 'Давление Ризб / Руст'),
+                                    (lo, min(hi, 0), level, 'Уровень жидкости')):
+        if end <= start:
+            continue
+        ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=color, linewidth=.7, clip_on=False)
+        for value in (start, end):
+            ax.annotate('', xy=(1 if right else 0, value), xycoords=transform, xytext=(-side * 5, 0),
+                        textcoords='offset points', arrowprops={'arrowstyle': '-', 'color': color, 'lw': .7}, annotation_clip=False)
+        text_transform = offset_copy(transform, fig=ax.figure, x=side * 10, units='points')
+        height_pt = abs(end - start) / max(hi - lo, 1e-12) * ax.bbox.height * 72 / ax.figure.dpi
+        size = min(fontsize, max(6, (height_pt - 6) / (len(text) * .55)))
+        if height_pt >= 30:
+            ax.text(1 if right else 0, (start + end) / 2, text, transform=text_transform, rotation=90,
+                    ha='center', va='center', color=color, fontsize=size, clip_on=False)
+
+
 def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=False,font='times',font_size=None,look='default',scene=None):
     """``font`` / ``font_size`` — шрифт (``atlas.engine.core.fonts.FONTS``) и основной размер в пт; заголовок и легенда масштабируются вместе с ним.
     ``look='excel'`` — вид диаграммы Excel (Office: Calibri, палитра, тонкие серые горизонтальные линии сетки, легенда внизу); шрифт — как выбран (по умолчанию Times New Roman).
@@ -453,6 +497,12 @@ def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=Fals
             if isinstance(fig.layout.meta,dict) and fig.layout.meta.get('style'):
                 from .export_style import apply_style
                 apply_style(f,ax,rights,fig.layout.meta['style'],title,k,base,date_axis)      # ручное оформление конструктора: последнее слово за инженером
+            from ..modules.response import EXCESS_AXIS_LABEL
+            for name, target in [('y', ax), *rights.items()]:
+                layout = getattr(fig.layout, 'yaxis' if name == 'y' else 'yaxis' + name[1:])
+                if layout.title.text == EXCESS_AXIS_LABEL:
+                    spec = ((fig.layout.meta or {}).get('style') or {}).get('axes', {}).get(name, {})
+                    _surface_axis(target, name != 'y', spec.get('title_visible') is not False, base)
             for top in overlays.values():sync(bases[id(top)],top)
             moves=((fig.layout.meta.get('style') or {}).get('chart') or {}).get('elements') if isinstance(fig.layout.meta,dict) else None
             missing=[]

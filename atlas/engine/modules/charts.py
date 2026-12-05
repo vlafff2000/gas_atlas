@@ -365,17 +365,19 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
                 line={'color':'#DC3545','width':2,'dash':'solid'},marker={'size':5,'color':'#DC3545'},
                 meta={'module':'object_pressure','metric':'pressure','selectable':'_point_id' in data},customdata=np.column_stack([ids]),
                 hovertemplate='Пластовое давление объекта<br>%{x|%d.%m.%Y}<br>%{y:.2f} кгс/см²<extra></extra>'))
-    if not pressure_axis:fig.update_layout(yaxis={'autorange':'reversed'})
+    if not pressure_axis:
+        fig.update_layout(yaxis={'rangemode':'tozero'} if surface else {'autorange':'reversed'})
     if dual:
         fig.update_layout(yaxis={'autorange':True,'title':pressure_title},
-            yaxis2={'title':surface_title,'overlaying':'y','side':'right','showgrid':False,'autorange':'reversed'},margin={'r':85})
+            yaxis2={'title':surface_title,'overlaying':'y','side':'right','showgrid':False,'autorange':True,'rangemode':'tozero'},margin={'r':85})
         apart=separated_ranges([v for t in fig.data if t.yaxis!='y2' for v in np.asarray(t.y,dtype=float)],
-                               [v for t in fig.data if t.yaxis=='y2' for v in np.asarray(t.y,dtype=float)],level_band)
+                               [-v for t in fig.data if t.yaxis=='y2' for v in np.asarray(t.y,dtype=float)],level_band)
         if apart:
             (p0,p1),(l_top,l_bottom)=apart
             # равные деления: у обеих осей по TICKS интервалов, метки каждой оси — строго напротив друг друга
+            l_top, l_bottom = min(-l_bottom, 0), max(-l_top, 0)
             fig.update_layout(yaxis={'autorange':False,'range':[p0,p1],'tick0':p0,'dtick':(p1-p0)/TICKS},
-                              yaxis2={'autorange':False,'range':[l_bottom,l_top],'tick0':l_top,'dtick':(l_bottom-l_top)/TICKS})
+                              yaxis2={'autorange':False,'range':[l_top,l_bottom],'tick0':l_top,'dtick':(l_bottom-l_top)/TICKS})
     return fig
 
 

@@ -44,7 +44,7 @@ LEVEL_COLOR, MANOMETER_COLOR, RECALC_COLOR, OBJECT_COLOR = '#32BDA4', '#8B5CF6',
 LEVEL_AXIS = Axis('Уровень жидкости', 'м')
 PRESSURE_AXIS = Axis('Пластовое давление', UNITS['pressure'])
 
-VIEW_NOTE = ('При совмещении давление — слева, уровень — справа с обратной шкалой. В графиках по скважине: '
+VIEW_NOTE = ('При совмещении пластовое давление — слева; справа уровень ниже нуля, а Ризб и Руст выше нуля. В графиках по скважине: '
              'объект — красный, уровень — мятный, ГДМ — фиолетовый, пересчет — синий. Ризб — оливковый.')
 FILTER_NOTE = ('Отметьте «Исключить» и примените изменения. Исходные значения сохраняются; снятый флажок восстанавливает '
                'точку.')
@@ -132,7 +132,8 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
     pressure_axis = metric in ('pressure', 'combined') and pressure_enabled
     dual = pressure_axis and any(has_values(part, field) for field in ('level', 'p_excess', 'p_wellhead'))
     named_surface = surface or dual
-    surface_axis = Axis(EXCESS_AXIS_LABEL if named_surface else LEVEL_AXIS.label, '' if named_surface else LEVEL_AXIS.unit, inverse=True)
+    surface_axis = Axis(EXCESS_AXIS_LABEL if named_surface else LEVEL_AXIS.label, '' if named_surface else LEVEL_AXIS.unit,
+                        inverse=not named_surface, from_zero=named_surface)
     y = PRESSURE_AXIS if pressure_axis else surface_axis
     chart = Chart(chart_id, title, Axis('Дата', scale='time'), y, y2=surface_axis if dual else None)
     if part.empty:
@@ -181,17 +182,19 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
                 'Пластовое давление объекта', x, yv, 'line',
                 color=OBJECT_COLOR, dash='solid', width=2.0, markers=True, ids=ids, dataset=OBJECT))
     if dual:      # шкалы разнесены автоматически: кривая уровня стоит отдельной полосой, а не поверх давлений (charts.separated_ranges)
+        # Функция разнесения рассчитывает обратную шкалу глубины. Для знаковой шкалы
+        # сначала меняем знак, затем возвращаем границы к исходным значениям.
         apart = separated_ranges([v for s in chart.series if s.axis != 'y2' for v in s.y],
-                                 [v for s in chart.series if s.axis == 'y2' for v in s.y], level_band)
+                                 [-v if v is not None else None for s in chart.series if s.axis == 'y2' for v in s.y], level_band)
         if apart:
             (p0, p1), (top, bottom) = apart
             chart.y.minimum, chart.y.maximum = p0, p1
-            chart.y2.minimum, chart.y2.maximum = top, bottom
+            chart.y2.minimum, chart.y2.maximum = min(-bottom, 0), max(-top, 0)
     elif surface or metric in ('pressure', 'level'):      # одна шкала: круглые границы по данным (давление — шаги 1, 2, 5; не от нуля)
         values = [v for s in chart.series for v in s.y]
         bounds = tight_axis(values, lower=0) if pressure_axis else tight_axis(values, lower=None, mults=(1, 2, 2.5, 4, 5))
         if bounds:
-            chart.y.minimum, chart.y.maximum = bounds
+            chart.y.minimum, chart.y.maximum = (min(bounds[0], 0), max(bounds[1], 0)) if named_surface else bounds
     return chart
 
 

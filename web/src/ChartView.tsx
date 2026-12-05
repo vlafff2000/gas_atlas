@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import * as echarts from 'echarts/core'
-import { BarChart, BoxplotChart, LineChart, ScatterChart } from 'echarts/charts'
+import { BarChart, BoxplotChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts'
 import { AxisPointerComponent, DataZoomComponent, GridComponent, LegendComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, ToolboxComponent, TooltipComponent, VisualMapContinuousComponent } from 'echarts/components'
 import { AxisBreak } from 'echarts/features'
 import { CanvasRenderer, SVGRenderer } from 'echarts/renderers'
@@ -29,10 +29,13 @@ import { nextSyncId, pinShared, publish, publishZoom, sharedPins, sharedZoom, su
 import { saveFileWithPicker } from './desktopDownload'
 import './chart.css'
 
-echarts.use([BarChart, BoxplotChart, LineChart, ScatterChart, GridComponent, LegendComponent, ToolboxComponent, TooltipComponent,
+echarts.use([BarChart, BoxplotChart, CustomChart, LineChart, ScatterChart, GridComponent, LegendComponent, ToolboxComponent, TooltipComponent,
   DataZoomComponent, AxisPointerComponent, VisualMapContinuousComponent, MarkAreaComponent, MarkLineComponent, MarkPointComponent, AxisBreak, CanvasRenderer, SVGRenderer])
 
 export { PALETTE }
+const SURFACE_AXIS = 'Уровень жидкости (< 0), м\nРизб и Руст (≥ 0), кгс/см²'
+const surfaceAxis = (axis: Axis) => axis.label === SURFACE_AXIS
+const PRESSURE_INK = '#1684c2', LEVEL_INK = '#07977d'
 const SYMBOL = { circle: 'circle', square: 'rect', diamond: 'diamond', triangle: 'triangle' } as const
 const DASH: Record<string, string | number[]> = {
   solid: 'solid', dash: [6, 4], dot: [1.5, 3.5], dashdot: [8, 3, 2, 3], longdash: [12, 4],
@@ -356,7 +359,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       ...(as.break_lo !== undefined && as.break_hi !== undefined && (a.scale === 'value' || a.scale === 'time') ? { breaks: [{ start: as.break_lo, end: as.break_hi, gap: 8 }] } : {}),
       minInterval: (a.unit === 'скв.' || a.unit === 'ед.') && a.scale === 'value' ? 1 : undefined,      // скважин — целое число, делений по 0,5 не бывает
       data: a.scale === 'category' ? a.categories ?? [] : undefined,
-      name: as.title_visible === false ? '' : narrow ? narrow.text : nameRich.text,
+      name: as.title_visible === false || surfaceAxis(a) ? '' : narrow ? narrow.text : nameRich.text,
       // подпись шкалы Y — горизонтально над осью, читается без наклона головы; «вдоль оси» — повернута, как в Excel
       nameLocation: y ? (along ? 'middle' : a.inverse ? 'start' : 'end') : atEnd ? 'end' : 'middle', nameGap: y ? (along ? 58 : 14) : atEnd ? 8 : 30,
       ...(y && along ? { nameRotate: position === 'y' ? 90 : -90 } : {}),
@@ -375,7 +378,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         ...(as.label_rotate ? { rotate: as.label_rotate } : {}),
         ...(a.scale === 'time'
           ? dateFormat ? { formatter: dateFormat } : { formatter: { year: '{yyyy}', month: '{MM}.{yyyy}', day: '{dd}.{MM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', none: '{dd}.{MM}.{yyyy}' } }
-          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
+          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: PRESSURE_INK }, level: { color: LEVEL_INK }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)} кгс/см²}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)} м}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
       },
       splitLine: { show: showGrid && (position === 'y' || position === 'x') && (y || a.scale !== 'category'),
         lineStyle: { color: cs.grid_color || tk.grid, width: cs.grid_width ?? 1, ...(cs.grid_dash ? { type: DASH[cs.grid_dash] } : {}) } },
@@ -603,8 +606,45 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
             ? { color: 'rgba(255,255,255,0)', ...edge(L.markerColor ?? c, 1.8) }
             : big ? { color: alpha(c, 0.55) } : { color: L.markerColor ?? c, ...edge(tk.surface, 1.5) }),
           ...(s.opacity < 1 ? { opacity: s.opacity } : {}) } }
-    }), chart, tk), chart),
+    }), chart, tk), chart).concat(surfaceDecoration(chart, tk)),
   }
+}
+
+/** Подписи двух физических величин перемещаются вслед за масштабом оси. */
+function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknown>[] {
+  const index = yAxesOf(chart).findIndex(surfaceAxis)
+  if (index < 0) return []
+  const a = yAxisAt(chart, index)
+  const first = chart.series.flatMap(s => s.x).find(x => x != null)
+  if (first == null) return []
+  const x = chart.x.scale === 'time' ? toNumber(first, 'time') : Number(first)
+  if (!Number.isFinite(x)) return []
+  return [{ type: 'custom', name: '__surface_axis', silent: true, tooltip: { show: false }, z: 1, clip: false,
+    xAxisIndex: 0, yAxisIndex: index, encode: { x: -1, y: -1 }, data: [[x, 0]],
+    renderItem: (params: { coordSys: { x: number; y: number; width: number; height: number } }, api: { coord: (v: number[]) => number[] }) => {
+      const area = params.coordSys, p0 = api.coord([x, 0])[1]
+      if (!Number.isFinite(p0)) return null
+      const zero = Math.max(area.y, Math.min(area.y + area.height, p0))
+      const right = index > 0, sideX = right ? area.x + area.width + 98 : area.x - 98
+      const children: Record<string, unknown>[] = []
+      if (p0 >= area.y && p0 <= area.y + area.height) children.push({ type: 'line', shape: { x1: area.x, y1: p0, x2: area.x + area.width, y2: p0 }, style: { stroke: tk.muted, lineWidth: 1, lineDash: [5, 4], opacity: .8 } })
+      if (a.style?.title_visible !== false) {
+        const topIsPositive = !a.inverse
+        const part = (top: number, bottom: number, positive: boolean) => {
+          if (bottom - top < 65) return
+          const color = positive ? PRESSURE_INK : LEVEL_INK
+          const fullLabel = positive ? 'Давление Ризб / Руст' : 'Уровень жидкости'
+          const label = bottom - top < fullLabel.length * 8 * .55 + 8 ? (positive ? 'Давление' : 'Уровень') : fullLabel
+          const size = Math.min(a.style?.title_size ?? SIZE.title, Math.max(8, (bottom - top - 8) / (label.length * .55)))
+          children.push({ type: 'line', shape: { x1: sideX, y1: top + 3, x2: sideX, y2: bottom - 3 }, style: { stroke: color, lineWidth: 1 } })
+          for (const y of [top + 3, bottom - 3]) children.push({ type: 'line', shape: { x1: sideX, y1: y, x2: sideX + (right ? -6 : 6), y2: y }, style: { stroke: color, lineWidth: 1 } })
+          children.push({ type: 'text', x: sideX + (right ? 13 : -13), y: (top + bottom) / 2, rotation: Math.PI / 2,
+            style: { text: label, fill: color, font: `${size}px ${fontCss(a.style?.font ?? chart.style?.font ?? 'times')}`, align: 'center', verticalAlign: 'middle' } })
+        }
+        part(area.y, zero, topIsPositive); part(zero, area.y + area.height, !topIsPositive)
+      }
+      return { type: 'group', children }
+    } }]
 }
 
 /** Аннотации графика (style.annotations): линии уровня, полосы и подписи в координатах данных — markLine, markArea, markPoint на первом ряду основной оси. */
@@ -1833,9 +1873,9 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
 
 /** Поля поля графика слева и справа: таблица под графиком берёт те же числа, и ячейка каждой категории стоит ровно под её столбцом. */
 const TABLE_LABEL = 150      // ширина подписей строк таблицы под графиком (названия наборов данных переносятся)
-const gridLeft = (chart: Chart) => chart.table ? (chart.table.aligned ? ALIGN_LABEL + ALIGN_FUND : TABLE_LABEL) : 78
+const gridLeft = (chart: Chart) => chart.table ? (chart.table.aligned ? ALIGN_LABEL + ALIGN_FUND : TABLE_LABEL) : surfaceAxis(chart.y) ? 148 : 78
 const gridRight = (chart: Chart) =>
-  (yCount(chart) > 1 ? Y_BAND * (yCount(chart) - 1) : calloutsOf(chart) === 'box' && chart.series.some(x => x.segments) ? 44 : 20)
+  (yCount(chart) > 1 ? Y_BAND * (yCount(chart) - 1) + (chart.y2 && surfaceAxis(chart.y2) ? 70 : 0) : calloutsOf(chart) === 'box' && chart.series.some(x => x.segments) ? 44 : 20)
   + (chart.series.some(x => x.kind === 'points' && x.values?.some(v => v != null)) ? 110 : 0)
 
 const ALIGN_LABEL = 96, ALIGN_FUND = 56   // выровненная таблица: ширина подписей строк и столбца «Фонд» слева от поля графика

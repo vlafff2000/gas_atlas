@@ -102,7 +102,8 @@ def test_charts_match_58(env, view, split):
         y2 = fig.layout.to_plotly_json().get('yaxis2', {})
         assert (chart['y2'] is not None) == (y2.get('overlaying') == 'y')
         if chart['y2']:
-            assert chart['y2']['inverse'] and axis_title(chart['y2']['label'], chart['y2']['unit']) == y2['title']['text']
+            assert chart['y2']['inverse'] == (y2.get('autorange') == 'reversed')
+            assert axis_title(chart['y2']['label'], chart['y2']['unit']) == y2['title']['text']
         assert len(chart['series']) == len(fig.data)
         for old, new in zip(fig.data, chart['series']):
             assert old.name == new['name'] and old.line.color == new['color']
@@ -302,7 +303,7 @@ def test_level_band_separates_level_from_pressure(env):
     client, pid, projects = env
     body = run(client, pid, wells=WELLS, view='combined', split='all')
     chart = body['charts'][0]
-    assert chart['y']['minimum'] is not None and chart['y2']['minimum'] is not None and chart['y2']['inverse']
+    assert chart['y']['minimum'] is not None and chart['y2']['minimum'] is not None and not chart['y2']['inverse']
     assert chart['y']['maximum'] > chart['y']['minimum'] and chart['y2']['minimum'] < chart['y2']['maximum']
 
 
