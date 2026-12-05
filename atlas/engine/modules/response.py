@@ -20,6 +20,39 @@ EXCESS_AXIS_LABEL = 'Уровень жидкости (< 0), м\nРизб и Ру
 WELLHEAD_LABEL = 'Руст'
 WELLHEAD_COLOR = '#E85D04'
 RESPONSE_FIELDS = ('level', 'pressure', 'p_excess', 'p_wellhead')
+SURFACE_FIELDS = ('level', 'p_excess', 'p_wellhead')
+
+
+def surface_transitions(group, fields, manometer, gap_days):
+    """Разрывы рядов и переходы между однозначными соседними замерами одной скважины.
+
+    Одновременные разные показатели не упорядочиваем: без времени замера нельзя знать, какой был первым.
+    Исключённые и отсутствующие значения не создают ни разрыва, ни перехода.
+    """
+    fields = [f for f in SURFACE_FIELDS if f in fields and f in group]
+    if len(fields) < 2 or group.empty:
+        return {}, {}
+    dates = pd.to_datetime(group.date, errors='coerce')
+    events = {}
+    for field in fields:
+        values = pd.to_numeric(display_values(group, field, manometer), errors='coerce')
+        for date, value in zip(dates, values):
+            if pd.notna(date) and pd.notna(value) and np.isfinite(value):
+                events.setdefault(pd.Timestamp(date), {}).setdefault(field, []).append(float(value))
+    ordered_dates = sorted(events)
+    breaks = {field: [date for date in ordered_dates if field not in events[date]] for field in fields}
+    links = {}
+    for first, last in zip(ordered_dates, ordered_dates[1:]):
+        a, b = events[first], events[last]
+        if len(a) != 1 or len(b) != 1:
+            continue
+        source, target = next(iter(a)), next(iter(b))
+        if source == target or len(a[source]) != 1 or len(b[target]) != 1:
+            continue
+        if gap_days and (last - first) / pd.Timedelta(days=1) > gap_days:
+            continue
+        links.setdefault((source, target), []).append((first, a[source][0], last, b[target][0]))
+    return breaks, links
 
 
 def has_values(frame, field):

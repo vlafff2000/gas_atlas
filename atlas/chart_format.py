@@ -398,6 +398,12 @@ def apply(figure, cfg: Mapping[str, Any]):
         elif color:
             trace.marker.color = color
         _look(trace, [r['look'] for r in matching if r.get('look')], own)
+        if isinstance(trace.meta, dict) and trace.meta.get('response_transition'):
+            # Переход не является измерением: настройки маркеров не должны создавать фиктивные точки.
+            if width is not None and width <= 0 or 'lines' not in (trace.mode or ''):
+                trace.visible = False
+            else:
+                trace.mode = 'lines'
         if own:
             tmeta = dict(trace.meta) if isinstance(trace.meta, dict) else {}
             tmeta['own'] = sorted(own)

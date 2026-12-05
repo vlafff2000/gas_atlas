@@ -143,7 +143,7 @@ export interface Series {
   legend: boolean; tooltip: string
   color: string; symbol: 'circle' | 'square' | 'diamond' | 'triangle'; hollow: boolean; opacity: number
   x: Cell[]; y: Cell[]; ids: string[] | null; labels: string[] | null; dataset: string | null
-  markers: boolean; axis: 'y' | 'y2' | 'y3' | 'y4' | 'y5'; stack?: string
+  markers: boolean; transition?: boolean; axis: 'y' | 'y2' | 'y3' | 'y4' | 'y5'; stack?: string
   fill?: boolean; step?: boolean            // линия с заливкой (область) и ступенчатая линия (конструктор графиков)
   suspect?: boolean                         // сомнительные точки выбросов: двойной щелчок снимает сомнение
   total: number      // точек в серии на самом деле; если больше x.length — линия прорежена (М4: пики и провалы сохранены)

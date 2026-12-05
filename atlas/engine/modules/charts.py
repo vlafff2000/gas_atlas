@@ -4,7 +4,7 @@ import plotly.graph_objects as go
 import colorsys
 from atlas.engine.core.config import COLORS, ordered
 from atlas.engine.core.exclusions import point_id
-from .response import EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, WELLHEAD_COLOR, WELLHEAD_LABEL, chart_fields, has_values, display_values
+from .response import EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, WELLHEAD_COLOR, WELLHEAD_LABEL, chart_fields, has_values, display_values, surface_transitions
 from .production import curve_data, averages, period_colors
 from .gdi import KEYS, analyze_study, prepare, free_flow
 from atlas.engine.core.performance import cached_chart
@@ -313,6 +313,7 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
     legends=set()
     for (h,w),g in df.groupby(['horizon','well'],sort=True):
         semantic=by_well and h in pressure_horizons
+        breaks,links=surface_transitions(g,metrics,manometer,gap_days)
         for field in metrics:
             if field not in g or not g[field].notna().any():continue
             data=g.sort_values('date').copy()
@@ -341,7 +342,7 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
             x, y = data.date, data[field]
             if data_limits or interactive or field in ('p_excess', 'p_wellhead'):
                 from atlas.modules.response import with_gaps
-                x, y, ids, _ = with_gaps(x, y, ids.tolist(), [''] * len(data), gap_days)
+                x, y, ids, _ = with_gaps(x, y, ids.tolist(), [''] * len(data), gap_days, breaks.get(field, ()))
             fig.add_trace(go.Scatter(x=x,y=y,mode='lines+markers',
                 name=series_name,
                 legendgroup=('well_'+str(w)+'_'+field+'_'+h if by_well else 'well_'+str(w)+('_' + field if field in ('p_excess', 'p_wellhead') else '')),
@@ -352,6 +353,14 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
                                                            'response_format_label':series_label},
                 hovertemplate=f'{h} · скв. {w} · {suffix}<br>Дата: %{{x|%d.%m.%Y}}<br>Значение: %{{y:.2f}} {unit}<extra></extra>'))
             legends.add(legend_key)
+            for (source_field,target_field),segments in links.items():
+                if source_field != field:continue
+                xx,yy=[],[]
+                for start,a,end,b in segments:xx.extend((start,end,end));yy.extend((a,b,np.nan))
+                fig.add_trace(go.Scatter(x=xx,y=yy,mode='lines',name=series_name,showlegend=False,
+                    legendgroup=('well_'+str(w)+'_'+field+'_'+h if by_well else 'well_'+str(w)+('_'+field if field in ('p_excess','p_wellhead') else '')),
+                    line={'color':color,'width':2,'dash':'solid'},yaxis='y2' if dual else 'y',connectgaps=False,
+                    meta={'module':'response','metric':field,'response_format_label':series_label,'response_transition':True},hoverinfo='skip'))
     if reference is not None and not reference.empty:
         data=reference.sort_values('date')
         if interactive:data=decimate(data,'pressure')
