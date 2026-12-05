@@ -16,7 +16,7 @@ import pandas as pd
 from atlas.engine.core import exclusions
 from atlas.engine.core.config import ordered
 from atlas.engine.modules.response import (EXCESS_AXIS_LABEL, EXCESS_COLOR, EXCESS_LABEL, WELLHEAD_COLOR, WELLHEAD_LABEL, RESPONSE_FIELDS, chart_fields,
-                                           has_chart, has_values, display_values)
+                                           has_chart, has_values, display_values, surface_transitions)
 from atlas.engine.modules.charts import RESPONSE_PRESSURE_LABELS, separated_ranges, tight_axis, well_colors, well_title
 
 from ..contract import (Axis, Chart, Column, Data, Module, ModuleSpec, Note, Option, Param, Result, Series, Source,
@@ -94,16 +94,24 @@ def shared_date_range(sel: Selection, object_pressure: pd.DataFrame | None):
 GAP_DAYS = 120      # пауза между замерами, после которой кривая прерывается, сут (0 — не прерывать)
 
 
-def with_gaps(dates: pd.Series, values: pd.Series, ids: list | None, labels: list, gap_days: int):
+def with_gaps(dates: pd.Series, values: pd.Series, ids: list | None, labels: list, gap_days: int, break_dates=()):
     """Соединить соседние действующие замеры; при паузе больше N суток вставить разрыв. 0 — без разрывов."""
     x, y = dates.to_numpy(), values.to_numpy(float)
     keep = np.isfinite(y) & ~pd.isna(x)
     x, y = x[keep], y[keep]
     ids = None if ids is None else np.asarray(ids, dtype=object)[keep].tolist()
     labels = np.asarray(labels, dtype=object)[keep].tolist()
-    if not gap_days or len(x) < 2:
+    if len(x) < 2:
         return x, y, ids, labels
-    long = np.flatnonzero(np.diff(x) / np.timedelta64(1, 'D') > gap_days) + 1
+    broken = np.zeros(len(x) - 1, dtype=bool)
+    if gap_days:
+        broken |= np.diff(x) / np.timedelta64(1, 'D') > gap_days
+    if len(break_dates):
+        dates_other = np.sort(pd.to_datetime(list(break_dates)).to_numpy(dtype='datetime64[ns]'))
+        left = np.searchsorted(dates_other, x[:-1], side='right')
+        right = np.searchsorted(dates_other, x[1:], side='left')
+        broken |= right > left
+    long = np.flatnonzero(broken) + 1
     if not len(long):
         return x, y, ids, labels
     middle = x[long - 1] + (x[long] - x[long - 1]) // 2
@@ -145,6 +153,7 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
     for (h, w), g in part.groupby(['horizon', 'well'], sort=True):
         w = str(w)
         semantic = by_well and h in pressure_horizons
+        breaks, links = surface_transitions(g, fields, manometer, gap_days)
         for field in fields:
             if field not in g or not g[field].notna().any():
                 continue
@@ -164,7 +173,7 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
                 color = EXCESS_COLOR if field == 'p_excess' else WELLHEAD_COLOR
                 name = label if len(wells) == 1 else f'{label} · № {w}'
             legend_key = (h, w, field) if by_well else (w, field) if field in ('p_excess', 'p_wellhead') else w
-            x, yv, ids, labels = with_gaps(data.date, data[field], ids, [f'{h} · скв. {w} · {suffix}'] * len(data), gap_days)
+            x, yv, ids, labels = with_gaps(data.date, data[field], ids, [f'{h} · скв. {w} · {suffix}'] * len(data), gap_days, breaks.get(field, ()))
             chart.series.append(Series(
                 name, x, yv, 'line', group=name, color=color,
                 dash='solid', width=2.0, markers=True, symbol={'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square', 'p_wellhead': 'triangle'}[field],
@@ -172,6 +181,15 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
                 axis='y2' if dual and field != 'pressure' else 'y',
                 labels=labels, ids=ids, dataset=RESPONSE, format_label=label if field in ('p_excess', 'p_wellhead') else pressure_label))
             legends.add(legend_key)
+            for (source, target), segments in links.items():
+                if source != field:
+                    continue
+                xx, yy = [], []
+                for start, a, end, b in segments:
+                    xx.extend((start, end, end)); yy.extend((a, b, np.nan))
+                chart.series.append(Series(name, xx, yy, 'line', group=name, color=color, dash='solid', width=2.0,
+                                           legend=False, axis='y2' if dual else 'y', transition=True,
+                                           format_label=label if field in ('p_excess', 'p_wellhead') else pressure_label))
     gis_on = gis is not None and not gis.empty and (metric == 'pressure' or (metric == 'combined' and (dual or surface)))
     if gis_on:
         add_gis_series(chart, gis, wells, gis_depth, gap_days, by_well)

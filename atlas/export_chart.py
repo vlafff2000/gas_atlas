@@ -123,7 +123,7 @@ def to_chart(fig, chart_id: str = 'export-preview', drawn_only: bool = False, fo
             width=float(line.width) if mark == 'line' and line is not None and line.width else 0.0,
             legend=t.showlegend is not False, color=color, opacity=float(t.opacity if t.opacity is not None else 1.0),
             symbol=_SYMBOL.get(symbol.replace('-open', ''), 'circle'), hollow='open' in symbol,
-            markers=mark == 'line' and 'markers' in (t.mode or ''), axis=t.yaxis if t.yaxis in right else 'y',
+            markers=mark == 'line' and 'markers' in (t.mode or ''), transition=bool(meta.get('response_transition')), axis=t.yaxis if t.yaxis in right else 'y',
             stack=str(stack or ''), fill=bool(meta.get('fill')), ids=ids, dataset=dataset, format_label=format_series_label(t) if format_keys else ''))
     return Chart(id=chart_id, title=_text(layout.title), x=x, y=y, y2=y2, y3=y3, y4=y4, y5=y5, series=series)
 
@@ -179,7 +179,7 @@ def apply_branch_format(figure, doc):
         if trace.type in ('scatter', 'scattergl'):
             mode = trace.mode or 'lines'
             line = look.get('line', 'lines' in mode) and series.kind == 'line'
-            marker = look.get('marker', 'markers' in mode)
+            marker = not series.transition and look.get('marker', 'markers' in mode)
             if not line and not marker:
                 trace.visible = False
             else:

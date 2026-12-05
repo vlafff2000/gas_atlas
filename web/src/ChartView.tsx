@@ -577,7 +577,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       const width = L.width ?? (s.width || 2)
       if (s.kind === 'line') {
         // в режиме «Только замеры» на линиях видны сами замеры (перекрывающиеся ECharts скрывает)
-        const markers = L.marker ?? (hasMarkers(s, excludeMode, mode) && (excludeMode || !isDense(s, rows.length)))
+        const markers = !s.transition && (L.marker ?? (hasMarkers(s, excludeMode, mode) && (excludeMode || !isDense(s, rows.length))))
         const mc = L.markerColor ?? c
         const area = s.fill || !!s.stack
         return { ...common, type: 'line', z: s.fill ? 1 : s.markers ? 3 : 2, connectNulls: false, ...(s.step ? { step: 'end' } : {}),

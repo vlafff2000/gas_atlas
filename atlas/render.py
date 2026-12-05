@@ -250,7 +250,7 @@ def to_plotly(chart: Chart):
         elif s.kind == 'line':
             dash = LOOK_DASH.get(look.get('dash', ''), s.dash or ('dash' if s.dashed else 'solid'))
             shown = look.get('line', True)
-            markers = look.get('marker', s.markers)
+            markers = not s.transition and look.get('marker', s.markers)
             extra = {'meta': look_meta(look)}
             line_extra: dict = {}
             if combo:
