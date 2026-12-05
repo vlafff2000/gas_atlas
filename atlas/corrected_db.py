@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from io import BytesIO
 from typing import Mapping
+import re
 
 import pandas as pd
 
@@ -25,6 +26,19 @@ HEADERS = {'well': 'Скважина', 'date': 'Дата', 'q': 'Q', 'kind': 'Т
 SHEET_LIMIT = 31
 
 
+def sheet_name(label: str, used: set[str]) -> str:
+    """Допустимое уникальное имя листа Excel (без учёта регистра, до 31 знака)."""
+    base = re.sub(r'[\[\]:*?/\\\x00-\x1f]', '_', str(label)).strip().strip("'") or 'Лист'
+    name = base[:SHEET_LIMIT].strip("'") or 'Лист'
+    number = 2
+    while name.casefold() in used:
+        suffix = f' ({number})'
+        name = base[:SHEET_LIMIT - len(suffix)].rstrip(" '") + suffix
+        number += 1
+    used.add(name.casefold())
+    return name
+
+
 def dataset_frame(raw: pd.DataFrame, kind: DatasetKind, excluded: Mapping[str, dict]) -> pd.DataFrame:
     """Таблица набора с исключениями, как в расчёте, без служебных колонок, с заголовками импорта."""
     if kind is DatasetKind.RESPONSE:
@@ -38,9 +52,10 @@ def dataset_frame(raw: pd.DataFrame, kind: DatasetKind, excluded: Mapping[str, d
 def workbook(frames: Mapping[DatasetKind, pd.DataFrame]) -> bytes:
     """Книга: по листу на набор; пустой набор записывается заголовками, чтобы структура не терялась."""
     buffer = BytesIO()
+    used: set[str] = set()
     with pd.ExcelWriter(buffer, engine='openpyxl') as xl:
         for kind, frame in frames.items():
-            frame.to_excel(xl, sheet_name=kind.label[:SHEET_LIMIT], index=False)
+            frame.to_excel(xl, sheet_name=sheet_name(kind.label, used), index=False)
     return buffer.getvalue()
 
 
