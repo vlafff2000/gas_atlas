@@ -1,7 +1,8 @@
 import type { Chart } from './api'
 import { CopyButton, DownloadMenu } from './ChartView'
 import { useState } from 'react'
-import { tooltipsOn, usePref } from './chartPrefs'
+import { tooltipsOn, useAppliedTheme, usePref } from './chartPrefs'
+import { readableChartColor } from './chartContrast'
 import { useSpecialFormat } from './SpecialFormat'
 
 /** Порядок плиток (strip_order): как в данных, по числу сезонов (больше — раньше), по номеру скважины. Зеркало atlas/chart_special.py: strip_order. */
@@ -26,6 +27,7 @@ interface Props {
 export function StripView({ chart: given, onDownload, onCopy, module }: Props) {
   const fmt = useSpecialFormat(given, module)
   const tips = usePref(tooltipsOn)
+  const dark = useAppliedTheme() === 'dark'
   const [find, setFind] = useState('')                 // подсветка скважин по номеру: найденные яркие, остальные приглушены
   const [pinned, setPinned] = useState<string[]>([])   // закреплённые щелчком по плитке
   const chart = fmt.chart
@@ -39,7 +41,7 @@ export function StripView({ chart: given, onDownload, onCopy, module }: Props) {
   const ordered = (idx: number[]) => stripOrder(s.rows, s.counts, idx, st.strip_order)
   const missingText = st.strip_missing || s.missing_text
   const empty = st.strip_empty_color
-  const color = (g: string) => s.colors?.[g] ?? PALETTE[groups.indexOf(g) % PALETTE.length]
+  const color = (g: string) => readableChartColor(s.colors?.[g] ?? PALETTE[groups.indexOf(g) % PALETTE.length], st.background || '#172025', dark)
   // Плитка скважины: номер, ряд мелких квадратов по сезонам и число сезонов; плитки идут потоком, сколько влезет в строку.
   const block = (idx: number[], key: string, title?: string) => (
     <div key={key} className="strip-group">
