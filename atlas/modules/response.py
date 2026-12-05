@@ -204,7 +204,7 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
 def add_gis_series(chart: Chart, gis: pd.DataFrame, wells: list[str], depth: float, gap_days: int, by_well: bool) -> None:
     """Давление ГИС, приведённое к глубине ``depth`` (м а.о.): отдельный ряд-точки на скважину, пояснение расчёта — в подсказке каждой точки."""
     for w in wells:
-        g = gis[gis.well.astype(str).eq(str(w)) & gis.pressure.notna()].sort_values('date')
+        g = gis[gis.well.astype(str).eq(str(w)) & gis.pressure.notna() & ~gis['_derived_excluded']].sort_values('date')
         if g.empty:
             continue
         name = f'Рпл ГИС на {depth:g} м а.о.' + ('' if by_well and len(wells) == 1 else f' · № {w}')
@@ -226,10 +226,13 @@ def gis_pressure_table(table: pd.DataFrame, depth: float) -> Table | None:
                Column('depth1', 'Точка 1, м а.о.', decimals=1, kind='number'), Column('p1', 'Р точки 1', UNITS['pressure'], 1, 'number'),
                Column('depth2', 'Точка 2, м а.о.', decimals=1, kind='number'), Column('p2', 'Р точки 2', UNITS['pressure'], 1, 'number'),
                Column('rho', 'Плотность, г/см³', decimals=2, kind='number'), Column('fill', 'Заполнение')]
-    return Table('gis-pressure', f'Замеры давления ГИС, приведённые к {depth:g} м а.о.', d, columns,
-                 note='Подсказка программы: значение получено по двум ближайшим по глубине замерам (или по плотности жидкости). '
-                      'Сомнительный замер отключается в таблице «Ручной фильтр точек · термобарика ГИС» — расчёт сразу пересчитается.',
-                 collapsed=True)
+    # Нет рассчитанного значения — нечего исключать, но строка с объяснением остаётся в таблице.
+    d['_point_id'] = d['_point_id'].where(d.pressure.notna(), '')
+    return Table('gis-pressure', f'Ручной фильтр · давление ГИС на {depth:g} м а.о.', d, columns,
+                 note='Флажок исключает или восстанавливает только приведённую точку на графике. '
+                      'Исходные глубинные замеры сохраняются; их можно редактировать отдельно в фильтре термобарики.',
+                 collapsed=True, action=TableAction('exclude', THERMO, '_point_id', 'Применить ручной фильтр',
+                                                    checked_column='_derived_excluded'))
 
 
 def gis_point_table(raw: pd.DataFrame | None, excluded: Mapping[str, dict]) -> Table | None:
@@ -260,9 +263,10 @@ def gis_for(data: Data, wells: list[str], depth: float) -> pd.DataFrame:
         return pd.DataFrame()
     result = reduce_pressure(data[THERMO], data[FILLING] if FILLING in data else None, data[GEO] if GEO in data else None,
                              data[PACKS] if PACKS in data else None, depth, wells)
-    if not result.empty and data.excluded:
+    if not result.empty:
         from ._gis_pressure import derived_point_id
-        result = result.loc[[derived_point_id(r.well, r.date) not in data.excluded for r in result.itertuples()]]
+        result['_point_id'] = [derived_point_id(r.well, r.date) for r in result.itertuples()]
+        result['_derived_excluded'] = result['_point_id'].isin(data.excluded)
     return result
 
 
@@ -405,7 +409,7 @@ class ResponseModule(Module):
             gis = gis_for(data, sel.wells, gis_depth) if params['gis_pressure'] else pd.DataFrame()
             if not gis.empty:
                 gis = between(gis, sel.start, sel.end)
-                result.summary.append(Stat('Замеров ГИС на глубине приведения', str(int(gis.pressure.notna().sum())),
+                result.summary.append(Stat('Замеров ГИС на глубине приведения', str(int((gis.pressure.notna() & ~gis['_derived_excluded']).sum())),
                                            'Подсказка программы: две ближайшие по глубине точки термобарики, см. таблицу'))
             result.charts.extend(self.charts(data, sel, f, params['view'], params['split'], gap_days=params['gap_days'], gis=gis, gis_depth=gis_depth))
             result.tables.append(measurements_table(f))

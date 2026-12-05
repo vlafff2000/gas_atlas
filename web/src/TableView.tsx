@@ -215,9 +215,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
                       onMouseEnter={syncOn && times[i] != null ? () => publish(myId.current, 'time', times[i]) : undefined}
                       onClick={onRow && (!rowOpen || rowOpen(i)) ? () => onRow(i) : undefined}
                       title={onRow && (!rowOpen || rowOpen(i)) ? 'Открыть эту строку в таблице файла' : undefined}>
-                    {action && id !== undefined && (
-                      <td className="check"><input type="checkbox" checked={on} onChange={() => flip(id)} aria-label={action.column ?? 'Исключить'} /></td>
-                    )}
+                    {action && <td className="check">{id ? <input type="checkbox" checked={on} onChange={() => flip(id)} aria-label={action.column ?? 'Исключить'} /> : null}</td>}
                     {table.columns.map((c, k) => paint.covered.has(i + ':' + k) ? null : assign?.editable.includes(c.key) ? (
                       <td key={c.key} className="edit">
                         <input value={current(i, c.key)} maxLength={200} aria-label={c.label}

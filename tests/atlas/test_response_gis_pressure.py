@@ -57,18 +57,25 @@ def test_gis_tables_and_manual_exclusion_recalculates(env):
 
 def test_gis_derived_point_can_be_excluded_and_restored_without_removing_raw_measurements(env):
     client, pid = env
-    [series] = gis_series(run(client, pid, view='pressure', split='well'))
+    initial = run(client, pid, view='pressure', split='well')
+    [series] = gis_series(initial)
     assert series['dataset'] == 'gis_thermobaric' and len(series['ids']) == 1
     point = series['ids'][0]
+    table = next(t for t in initial['tables'] if t['id'] == 'gis-pressure')
+    assert table['action']['ids'] == [point] and table['action']['checked'] == [False]
     endpoint = f'/api/projects/{pid}/exclusions'
     response = client.post(endpoint, json={'dataset': series['dataset'], 'add': [point]})
     assert response.status_code == 200 and response.json()['added'] == 1, response.text
     filtered = run(client, pid, view='pressure', split='well')
     assert gis_series(filtered) == []
+    derived = next(t for t in filtered['tables'] if t['id'] == 'gis-pressure')
+    assert derived['action']['ids'] == [point] and derived['action']['checked'] == [True]
     assert next(t for t in filtered['tables'] if t['id'] == 'points-gis')['count'] == 2
     response = client.post(endpoint, json={'dataset': series['dataset'], 'remove': [point]})
     assert response.status_code == 200 and response.json()['removed'] == 1, response.text
-    assert gis_series(run(client, pid, view='pressure', split='well'))[0]['y'] == [74.0]
+    restored = run(client, pid, view='pressure', split='well')
+    assert gis_series(restored)[0]['y'] == [74.0]
+    assert next(t for t in restored['tables'] if t['id'] == 'gis-pressure')['action']['checked'] == [False]
 
 
 def test_switch_off_and_custom_depth(env):
