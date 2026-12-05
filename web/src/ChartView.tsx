@@ -11,7 +11,8 @@ import { resolveUnits } from './unitScale'
 import { axisTitle, escapeHtml, formatDate, formatNumber, formatNumberUpTo } from './format'
 import { echartsRich, plainRich, richHtml } from './richText'
 import { RichText } from './RichField'
-import { alpha, chartTokens, FONT, SIZE, fontCss, PALETTE, palette, seriesColor, setDarkPalette, type ChartTokens } from './chartTheme'
+import { alpha, chartTokens, FONT, SIZE, fontCss, PALETTE, palette, seriesColor, setDarkPalette, isDarkPalette, type ChartTokens } from './chartTheme'
+import { readableChartColor } from './chartContrast'
 import { clickAction } from './chartClick'
 import { buildTracks, canExclude, decimalsFor, hover, placeTip, toNumber, type Hover, type HoverMode, type Track, type View } from './chartHover'
 import { attachWheelHint } from './wheelHint'
@@ -132,9 +133,14 @@ const dashOf = (s: Series) => DASH[s.look?.dash || s.dash || (s.dashed ? 'dash' 
 export function colorOf(chart: Chart) {
   const groups = [...new Set(chart.series.map(key))]
   const p = palette()
+  const background = plotBackground(chart)
   // год и сезон берут цвет по своему году: тот же год — тот же цвет на любом графике, даже когда набор рядов меняется
-  return (s: Series) => s.look?.color ? s.look.color : s.color ? seriesColor(s.color) : p[(yearOfKey(key(s)) ?? groups.indexOf(key(s))) % p.length]
+  return (s: Series) => s.look?.color ? readableChartColor(s.look.color, background, isDarkPalette()) : s.color ? seriesColor(s.color, background)
+    : readableChartColor(p[(yearOfKey(key(s)) ?? groups.indexOf(key(s))) % p.length], background, isDarkPalette())
 }
+
+const plotBackground = (chart: Chart) => chart.style?.plot_background || chart.style?.background || (isDarkPalette() ? '#172025' : '#ffffff')
+const displayInk = (color: string, chart: Chart) => readableChartColor(color, plotBackground(chart), isDarkPalette())
 
 /** Штриховка столбцов (decal ECharts): диагональ, обратная, сетки, точки, горизонталь, вертикаль. */
 function decalOf(kind: NonNullable<Look['hatch']>, color = '#000000') {
@@ -336,7 +342,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
     const zero = a.from_zero || (y && hasBars(chart, position))
     const as = a.style ?? {}, cs = chart.style ?? {}
     const family = as.font || cs.font ? fontCss(as.font ?? cs.font) : undefined
-    const ink = a.color || cs.text_color || tk.muted
+    const ink = displayInk(a.color || cs.text_color || tk.muted, chart)
     const showGrid = !cs.grid || cs.grid === 'both' || cs.grid === (y ? 'h' : 'v')
     const dateFormat = as.date_format ? as.date_format.replace(/(dd|MM|yyyy)/g, '{$1}') : null
     const nameRich = echartsRich(axisTitle(a.label, shownUnit(a)), as.title_size ?? SIZE.title)
@@ -344,7 +350,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
     const titleFont = { fontWeight: as.title_bold ? 700 : undefined, fontStyle: as.title_italic ? 'italic' : undefined }
     const along = as.title_place === 'middle'                // название вдоль оси: Y — повернуто, по середине; X — по середине
     const atEnd = !y && as.title_place === 'end'
-    const lineColor = as.line_color || a.color || tk.axis
+    const lineColor = displayInk(as.line_color || a.color || tk.axis, chart)
     const minorBy = as.minor_step && a.step ? Math.min(600, Math.max(1, Math.round(a.step / as.minor_step))) : 5
     const minorGrid = cs.minor_grid === 'show' && (position === 'y' || position === 'x') && numeric(a)
     return {
@@ -378,7 +384,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         ...(as.label_rotate ? { rotate: as.label_rotate } : {}),
         ...(a.scale === 'time'
           ? dateFormat ? { formatter: dateFormat } : { formatter: { year: '{yyyy}', month: '{MM}.{yyyy}', day: '{dd}.{MM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', none: '{dd}.{MM}.{yyyy}' } }
-          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: PRESSURE_INK }, level: { color: LEVEL_INK }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
+          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: displayInk(PRESSURE_INK, chart) }, level: { color: displayInk(LEVEL_INK, chart) }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
       },
       splitLine: { show: showGrid && (position === 'y' || position === 'x') && (y || a.scale !== 'category'),
         lineStyle: { color: cs.grid_color || tk.grid, width: cs.grid_width ?? 1, ...(cs.grid_dash ? { type: DASH[cs.grid_dash] } : {}) } },
@@ -451,7 +457,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
   return {
     animation: false,
     useUTC: true,
-    textStyle: { fontFamily: chart.style?.font ? fontCss(chart.style.font) : FONT, color: chart.style?.text_color || tk.ink },
+    textStyle: { fontFamily: chart.style?.font ? fontCss(chart.style.font) : FONT, color: displayInk(chart.style?.text_color || tk.ink, chart) },
     ...(colored.length ? { visualMap: { type: 'continuous', min: shadeLo, max: shadeHi === shadeLo ? shadeLo + 1 : shadeHi, dimension: 4, seriesIndex: colored.map(c => c.i),
       right: 4, top: 'middle', itemHeight: 150, itemWidth: 12, calculable: false, text: [`${shadeTitle}\n${shadeFmt(shadeHi)}`, shadeFmt(shadeLo)],
       inRange: { color: ['#440154', '#3b528b', '#21908d', '#5dc863', '#fde725'] }, textStyle: { color: tk.ink, fontSize: SIZE.small } } } : {}),
@@ -514,10 +520,10 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
     },
     series: withAnnotations(withBands(chart.series.map(s => {
       const L: Look = s.look ?? {}
-      const c = L.color ?? color(s)
+      const c = color(s)
       const hollow = L.hollow ?? s.hollow
       // граница маркера и подписи данных из оформления (модель v2): не заданное — как задано модулем
-      const edge = (fallback: string, width: number) => ({ borderColor: L.marker_border ?? fallback, borderWidth: L.marker_border_width ?? width })
+      const edge = (fallback: string, width: number) => ({ borderColor: L.marker_border ? displayInk(L.marker_border, chart) : fallback, borderWidth: L.marker_border_width ?? width })
       // ручной выбор подписей (Look.label_pick): у остальных точек подпись не рисуется; ключ — исходное значение X
       const pick = L.label_pick ? new Set(L.label_pick) : null
       const rawKey = pick && time ? new Map(s.x.map(v => [toNumber(v, 'time'), pointKey(v)] as const)) : null
@@ -578,12 +584,12 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       if (s.kind === 'line') {
         // в режиме «Только замеры» на линиях видны сами замеры (перекрывающиеся ECharts скрывает)
         const markers = !s.transition && (L.marker ?? (hasMarkers(s, excludeMode, mode) && (excludeMode || !isDense(s, rows.length))))
-        const mc = L.markerColor ?? c
+        const mc = L.markerColor ? displayInk(L.markerColor, chart) : c
         const area = s.fill || !!s.stack
         return { ...common, type: 'line', z: s.fill ? 1 : s.markers ? 3 : 2, connectNulls: false, ...(s.step ? { step: 'end' } : {}),
           sampling: rows.length > LARGE && !markers && thinCharts.get() ? 'lttb' : undefined,
           showSymbol: markers, showAllSymbol: 'auto', symbol: markers ? markerSymbol(L.shape, SYMBOL[s.symbol]) : 'none', symbolSize: L.size ?? (rows.length > 150 ? 4 : s.markers ? 7 : 5),
-          itemStyle: hollow ? { color: tk.surface, ...edge(mc, 1.8) } : { color: mc, ...edge(tk.surface, 1.5) },
+          itemStyle: hollow ? { color: plotBackground(chart), ...edge(mc, 1.8) } : { color: mc, ...edge(plotBackground(chart), 1.5) },
           ...(L.valueLabels ? { label: dataLabel('top', null), labelLayout: { hideOverlap: true } } : {}),
           lineStyle: { color: c, width, type: L.dash ? DASH[L.dash] : dashOf(s), cap: 'round', join: 'round', opacity: L.line === false ? 0 : s.opacity < 1 && !s.fill ? s.opacity : 1 },
           ...(area ? { areaStyle: { color: c, opacity: s.fill ? L.opacity ?? 0.6 : 0.6 } } : {}),
@@ -603,8 +609,8 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         large: big, largeThreshold: LARGE, progressive: 0, ...(labels ? { label: labels, labelLayout: { hideOverlap: true } } : {}),
         itemStyle: {
           ...(hollow
-            ? { color: 'rgba(255,255,255,0)', ...edge(L.markerColor ?? c, 1.8) }
-            : big ? { color: alpha(c, 0.55) } : { color: L.markerColor ?? c, ...edge(tk.surface, 1.5) }),
+            ? { color: 'rgba(255,255,255,0)', ...edge(L.markerColor ? displayInk(L.markerColor, chart) : c, 1.8) }
+            : big ? { color: alpha(c, 0.55) } : { color: L.markerColor ? displayInk(L.markerColor, chart) : c, ...edge(plotBackground(chart), 1.5) }),
           ...(s.opacity < 1 ? { opacity: s.opacity } : {}) } }
     }), chart, tk), chart).concat(surfaceDecoration(chart, tk)),
   }
@@ -632,7 +638,7 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
         const topIsPositive = !a.inverse
         const part = (top: number, bottom: number, positive: boolean) => {
           if (bottom - top < 65) return
-          const color = positive ? PRESSURE_INK : LEVEL_INK
+          const color = displayInk(positive ? PRESSURE_INK : LEVEL_INK, chart)
           const fullLabel = positive ? 'Давление Ризб / Руст, кгс/см²' : 'Уровень жидкости, м'
           const label = bottom - top < fullLabel.length * 10 * .55 + 8 ? (positive ? 'Ризб / Руст, кгс/см²' : 'Уровень, м') : fullLabel
           const size = Math.min(a.style?.title_size ?? SIZE.title, Math.max(8, (bottom - top - 8) / (label.length * .55)))
@@ -655,10 +661,10 @@ function withAnnotations(series: Record<string, unknown>[], chart: Chart): Recor
   const num = (t: string | undefined, time: boolean) => parseBound(t ?? '', time)
   const lines: unknown[] = [], areas: unknown[] = [], points: unknown[] = []
   for (const a of list) {
-    const color = a.color ?? '#c0392b', size = a.size ?? 12
+    const color = displayInk(a.color ?? '#c0392b', chart), size = a.size ?? 12
     const dash = a.dash === 'dot' ? 'dotted' : a.dash === 'dashdot' ? [8, 3, 2, 3] : a.dash === 'longdash' ? [12, 4] : a.dash === 'dash' ? 'dashed' : 'solid'
     const lineStyle = { color, width: a.width ?? 1.5, type: dash }
-    const textStyle = { color: a.text_color ?? color, fontSize: size, fontFamily: fontCss(a.font ?? chart.style?.font),
+    const textStyle = { color: a.text_color ? displayInk(a.text_color, chart) : color, fontSize: size, fontFamily: fontCss(a.font ?? chart.style?.font),
       fontWeight: a.bold ? 'bold' : 'normal', fontStyle: a.italic ? 'italic' : 'normal', rotate: a.rotation ?? 0 }
     const label = a.text ? { show: true, formatter: a.text, ...textStyle, position: 'insideEndTop' } : { show: false }
     if (a.kind === 'hline') { const v = num(a.value, false); if (v !== null) lines.push({ yAxis: v, lineStyle, label }) }

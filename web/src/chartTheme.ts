@@ -1,5 +1,6 @@
 // Оформление графиков Атласа 6: одна система для всех разделов.
 // Цвета — роли (чернила, сетка, поверхность) из CSS-переменных --chart-*, чтобы тёмная тема меняла их в одном месте.
+import { readableChartColor } from './chartContrast'
 
 /** Категориальная палитра: порядок проверен на различимость при всех видах дальтонизма (соседние пары ΔE ≥ 9);
  *  восьмой цвет — коричневый, как в 5.8, а не красный: красный рядом с оранжевым почти не различается. */
@@ -21,12 +22,13 @@ let dark = false
 /** Тёмная тема включена — цвета серий берутся из тёмной палитры (вызывает ChartView при смене темы). */
 export function setDarkPalette(on: boolean) { dark = on }
 export const palette = () => (dark ? DARK_PALETTE : PALETTE)
+export const isDarkPalette = () => dark
 
-export function seriesColor(color: string) {
+export function seriesColor(color: string, background = '#172025') {
   const c = LEGACY[color.toLowerCase()] ?? color
   if (!dark) return c
   const i = PALETTE.indexOf(c.toLowerCase())
-  return i >= 0 ? DARK_PALETTE[i] : c
+  return readableChartColor(i >= 0 ? DARK_PALETTE[i] : c, background, true)
 }
 
 export interface ChartTokens { ink: string; muted: string; faint: string; grid: string; axis: string; surface: string; accent: string }
