@@ -24,7 +24,7 @@ LABELS = {'well': 'Скважина', 'date': 'Дата', 'kind': 'Тип', 'hor
           'fact': 'Фактическое давление', 'model': 'Модельное давление', 'scenario': 'Сценарий', 'object': 'Объект',
           'fond': 'Фонд', 'element': 'Элемент', 'diameter_mm': 'Наружный диаметр, мм',
           'inner_diameter_mm': 'Внутренний диаметр, мм', 'resource': 'Ресурс', 'kit': 'Комплект', 'comment': 'Комментарий'}
-METRICS = {'level': 'Уровень жидкости', 'pressure': 'Приведенное давление'}
+METRICS = {'level': 'Уровень жидкости', 'pressure': 'Приведенное давление', 'gis_pressure': 'Приведённое давление ГИС'}
 SERVICE = ('id', 'module', 'metric', 'reason', 'excluded_utc', 'batch')
 NUMERIC = ('q', 'dp2', 'level', 'pressure', '_row', 'work_hours', 'gas_volume_m3', 'water_volume_m3', 'water_rate',
            'bottom_m', 'top_m', 'tool_diameter_mm', 'fact', 'model', 'diameter_mm', 'inner_diameter_mm')
@@ -50,7 +50,7 @@ def table(d: pd.DataFrame) -> tuple[pd.DataFrame, list[Column]]:
     out['module_label'] = out['module'].map(module_label) if 'module' in out else ''
     metric = out['metric'] if 'metric' in out else pd.Series('', index=out.index)
     module = out['module'] if 'module' in out else pd.Series('', index=out.index)
-    out['metric_label'] = [METRICS.get(m, '') if mod == 'response' else '' for m, mod in zip(metric, module)]
+    out['metric_label'] = [METRICS.get(m, '') if mod in ('response', 'gis_thermobaric') else '' for m, mod in zip(metric, module)]
     columns = [Column('module_label', 'Модуль'), Column('metric_label', 'Показатель')]
     for key, label in LABELS.items():
         if key in SERVICE or key not in out or not out[key].notna().any():

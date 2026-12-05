@@ -95,12 +95,15 @@ GAP_DAYS = 120      # пауза между замерами, после кот�
 
 
 def with_gaps(dates: pd.Series, values: pd.Series, ids: list | None, labels: list, gap_days: int):
-    """Между замерами дальше ``gap_days`` суток вставляется пустая точка: кривая прерывается,
-    а не тянется линией по несуществующим данным (как у уровня жидкости). 0 — без разрывов. Возвращает x, y, ids, labels."""
-    x, y = dates.to_numpy(), values.to_numpy(float)      # пустые значения остаются: исключённая точка — тоже разрыв
+    """Соединить соседние действующие замеры; при паузе больше N суток вставить разрыв. 0 — без разрывов."""
+    x, y = dates.to_numpy(), values.to_numpy(float)
+    keep = np.isfinite(y) & ~pd.isna(x)
+    x, y = x[keep], y[keep]
+    ids = None if ids is None else np.asarray(ids, dtype=object)[keep].tolist()
+    labels = np.asarray(labels, dtype=object)[keep].tolist()
     if not gap_days or len(x) < 2:
         return x, y, ids, labels
-    long = np.flatnonzero(np.diff(x).astype('timedelta64[D]').astype(float) > gap_days) + 1
+    long = np.flatnonzero(np.diff(x) / np.timedelta64(1, 'D') > gap_days) + 1
     if not len(long):
         return x, y, ids, labels
     middle = x[long - 1] + (x[long] - x[long - 1]) // 2
@@ -206,8 +209,10 @@ def add_gis_series(chart: Chart, gis: pd.DataFrame, wells: list[str], depth: flo
             continue
         name = f'Рпл ГИС на {depth:g} м а.о.' + ('' if by_well and len(wells) == 1 else f' · № {w}')
         labels = [f'{r.reason} → {r.pressure:.1f} кгс/см² ({r.method}' + (f'; проверить: {r.check}' if r.check else '') + ')' for r in g.itertuples()]
+        from ._gis_pressure import derived_point_id
+        ids = [derived_point_id(r.well, r.date) for r in g.itertuples()]
         chart.series.append(Series(name, g.date.to_numpy(), g.pressure.to_numpy(float), 'points', group=name, color=GIS_COLOR if len(wells) == 1 else '',
-                                   symbol='triangle', hollow=False, labels=labels, dataset=THERMO,
+                                   symbol='triangle', hollow=False, labels=labels, ids=ids, dataset=THERMO,
                                    facets={'Источник': 'Замеры ГИС (термобарика)'}))
 
 
@@ -253,8 +258,12 @@ def gis_for(data: Data, wells: list[str], depth: float) -> pd.DataFrame:
     """Давление ГИС на глубине приведения для выбранных скважин (пусто, если термобарики в проекте нет)."""
     if THERMO not in data:
         return pd.DataFrame()
-    return reduce_pressure(data[THERMO], data[FILLING] if FILLING in data else None, data[GEO] if GEO in data else None,
-                           data[PACKS] if PACKS in data else None, depth, wells)
+    result = reduce_pressure(data[THERMO], data[FILLING] if FILLING in data else None, data[GEO] if GEO in data else None,
+                             data[PACKS] if PACKS in data else None, depth, wells)
+    if not result.empty and data.excluded:
+        from ._gis_pressure import derived_point_id
+        result = result.loc[[derived_point_id(r.well, r.date) not in data.excluded for r in result.itertuples()]]
+    return result
 
 
 def chart_title(wells: list[str], label: str, split: str) -> str:

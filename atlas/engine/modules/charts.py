@@ -291,7 +291,7 @@ RESPONSE_PRESSURE_LABELS = {
 
 @cached_chart
 def response_chart(df,working,metric='level',title=None,interactive=True,color_map=None,
-                   object_pressure=None,manometer_wells=None,by_well=False,pressure_horizons=None,level_band='overlay',data_limits=False):
+                   object_pressure=None,manometer_wells=None,by_well=False,pressure_horizons=None,level_band='overlay',data_limits=False,gap_days=120):
     wells=ordered(df.well) if 'well' in df else []
     manometer=set(manometer_wells or [])
     pressure_horizons=set(pressure_horizons if pressure_horizons is not None else df.loc[df.pressure.notna(),'horizon'].unique() if 'pressure' in df else [])
@@ -339,9 +339,9 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
             marker={'size':6,'symbol':{'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square', 'p_wellhead': 'triangle-up'}[field],'color':color}
             if field=='level' and semantic:marker.update(color='white',line={'color':color,'width':1.8})
             x, y = data.date, data[field]
-            if field in ('p_excess', 'p_wellhead'):
-                from atlas.modules.response import GAP_DAYS, with_gaps
-                x, y, ids, _ = with_gaps(x, y, ids.tolist(), [''] * len(data), GAP_DAYS)
+            if data_limits or interactive or field in ('p_excess', 'p_wellhead'):
+                from atlas.modules.response import with_gaps
+                x, y, ids, _ = with_gaps(x, y, ids.tolist(), [''] * len(data), gap_days)
             fig.add_trace(go.Scatter(x=x,y=y,mode='lines+markers',
                 name=series_name,
                 legendgroup=('well_'+str(w)+'_'+field+'_'+h if by_well else 'well_'+str(w)+('_' + field if field in ('p_excess', 'p_wellhead') else '')),
@@ -359,8 +359,8 @@ def response_chart(df,working,metric='level',title=None,interactive=True,color_m
             ids=data['_point_id'] if '_point_id' in data else pd.Series('',index=data.index)
             x,y=data.date,data.pressure
             if data_limits:
-                from atlas.modules.response import GAP_DAYS, with_gaps
-                x,y,ids,_=with_gaps(data.date,data.pressure,ids.tolist(),['']*len(data),GAP_DAYS)
+                from atlas.modules.response import with_gaps
+                x,y,ids,_=with_gaps(data.date,data.pressure,ids.tolist(),['']*len(data),gap_days)
             fig.add_trace(go.Scatter(x=x,y=y,mode='lines+markers',name='Пластовое давление объекта',
                 line={'color':'#DC3545','width':2,'dash':'solid'},marker={'size':5,'color':'#DC3545'},
                 meta={'module':'object_pressure','metric':'pressure','selectable':'_point_id' in data},customdata=np.column_stack([ids]),

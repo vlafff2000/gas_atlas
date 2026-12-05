@@ -409,7 +409,11 @@ class Projects:
                 continue
             # Реагирование: показатель (уровень / давление) — в самом идентификаторе точки, как в 5.8.
             field = metric or (identifier.rsplit(':', 1)[-1] if dataset is DatasetKind.RESPONSE else None)
-            entry = exclusions.entry(raw, dataset.value, identifier, field, reason)
+            if dataset is DatasetKind.GIS_THERMOBARIC and identifier.startswith('gis_thermobaric:derived:'):
+                from .modules._gis_pressure import derived_point_entry
+                entry = derived_point_entry(raw.get('gis_thermobaric'), identifier, reason)
+            else:
+                entry = exclusions.entry(raw, dataset.value, identifier, field, reason)
             if entry is None:
                 raise ParamError('Точка не найдена в данных проекта. Обновите страницу.')
             added.append(entry)

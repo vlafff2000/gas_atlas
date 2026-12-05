@@ -98,8 +98,8 @@ def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
         for chart in (interactive(view), exporting(view)):
             level = next(s for s in chart['series'] if s['name'] == 'Уровень жидкости')
             excess = next(s for s in chart['series'] if s['name'] == 'Ризб')
-            assert excess['x'] == ['2025-02-01', '2025-03-01', '2025-04-01', '2025-05-01']
-            assert excess['y'] == [0, 2.5, None, None]
+            assert excess['x'] == ['2025-02-01', '2025-03-01']
+            assert excess['y'] == [0, 2.5]
             assert level['y'] == [-125, 0, -5, -3]
             assert excess['format_label'] == 'Ризб' and excess['axis'] == level['axis']
             assert excess['color'] != level['color'] and excess['legend']
@@ -112,7 +112,7 @@ def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
     r = client.post(root + '/exclusions', json={'dataset': 'response', 'add': [excess['ids'][1]]})
     assert r.status_code == 200 and r.json()['added'] == 1, r.text
     for chart in (interactive('level'), exporting('level')):
-        assert next(s for s in chart['series'] if s['name'] == 'Ризб')['y'] == [0, None, None, None]
+        assert next(s for s in chart['series'] if s['name'] == 'Ризб')['y'] == [0]
         assert next(s for s in chart['series'] if s['name'] == 'Уровень жидкости')['y'][1] == 0
 
     r = client.post(root + '/export/archive', json={'form': {**form, 'response_view': 'level'}})
@@ -150,7 +150,7 @@ def test_manometer_well_head_and_excess_share_level_axis_in_export(env):
         assert series['Давление (глубинный манометр)']['axis'] == 'y'
         assert series['Уровень жидкости']['axis'] == series['Ризб']['axis'] == series['Руст']['axis'] == 'y2'
         assert series['Руст']['y'] == [4, 5, 0]
-        assert series['Ризб']['y'] == [None, 2, None]
+        assert series['Ризб']['y'] == [2]
         assert all(word in chart['y2']['label'] for word in ('Уровень', 'Ризб', 'Руст'))
     names = client.post(root + '/export/series', json={'form': form}).json()['series']['response']
     assert {'Руст', 'Ризб'} <= set(names)

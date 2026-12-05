@@ -294,6 +294,10 @@ def options_from(form: Mapping[str, Any], data: Data) -> tuple[dict, dict, dict]
                 cfg['dates_explicit'] = True
             cfg['view'] = form.get('response_view', 'separate')
             cfg['split'] = form.get('response_split', 'horizon')
+            try:
+                cfg['gap_days'] = max(0, min(3650, int(form.get('response_gap_days', 120))))
+            except (TypeError, ValueError):
+                raise Failure(400, 'Пауза между замерами должна быть числом от 0 до 3650 суток') from None
             cfg['level_band'] = 'auto'      # ≈ 5.8: уровень на двух шкалах стоит отдельной полосой, положение подбирается по данным
             if form.get('response_mode', 'all') != 'all':      # выгрузка контрольных и/или рабочих горизонтов (нового в 5.8 нет)
                 cfg['mode'] = form['response_mode']

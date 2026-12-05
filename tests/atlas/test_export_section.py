@@ -75,6 +75,7 @@ def test_form_gives_58_options_and_plan(env):
     options, frames, raw = options_from(FORM, data)
     expected = options58(data, FORM)
     options['production'].pop('season_titles')      # ≈ 5.8: подписи «в сезон отбора …» только в 6
+    options['response'].pop('gap_days')                # настройка допустимой паузы добавлена в 6
     assert json.dumps(options, sort_keys=True, default=str) == json.dumps(expected, sort_keys=True, default=str)
     plan = reporting.plan(*frames58(data)[:1], data.mapping, data.settings, expected, frames58(data)[1])
     body = client.post(f'/api/projects/{pid}/export/plan', json={'form': FORM}).json()
