@@ -103,7 +103,7 @@ def test_response_plots_survey_excess_and_level_in_interactive_and_export(env):
             assert level['y'] == [-125, 0, -5, -3]
             assert excess['format_label'] == 'Ризб' and excess['axis'] == level['axis']
             assert excess['color'] != level['color'] and excess['legend']
-            assert chart[level['axis']]['inverse']
+            assert not chart[level['axis']]['inverse']
             assert 'Ризб' in chart[level['axis']]['label']
 
     names = client.post(root + '/export/series', json={'form': form}).json()['series']['response']

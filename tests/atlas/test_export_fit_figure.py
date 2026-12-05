@@ -202,3 +202,25 @@ def test_response_zero_setting_can_be_disabled_and_other_modules_unaffected():
     jobs = chart_labels.labelled(plan, form).jobs
     assert sorted(jobs[0].render().layout.yaxis2.range) == [20., 90.]
     assert 'zero' != jobs[1].render().layout.meta.get('style', {}).get('axes', {}).get('y2', {}).get('fit')
+
+
+def test_response_signed_surface_axis_export_labels_and_units():
+    """Обе части шкалы сохраняются в SVG с разными единицами и подписанным нулём."""
+    import xml.etree.ElementTree as ET
+    import plotly.graph_objects as go
+    from atlas.engine.core.export import figure_bytes
+    from atlas.engine.modules.response import EXCESS_AXIS_LABEL
+    from atlas.chart_labels import fit_figure
+
+    fig = go.Figure()
+    fig.add_scatter(x=[1, 2, 3], y=[40, 42, 44], name='Рпл')
+    fig.add_scatter(x=[1, 2, 3], y=[-30, -10, 20], name='Уровень и давление', yaxis='y2')
+    fig.update_layout(yaxis2={'title': EXCESS_AXIS_LABEL, 'overlaying': 'y', 'side': 'right', 'rangemode': 'tozero'},
+                      meta={'module': 'response'})
+    svg = figure_bytes(fit_figure(fig), 'svg', dpi=150, width_mm=220)
+    root = ET.fromstring(svg)
+    texts = [''.join(t.itertext()) for t in root.findall('.//{http://www.w3.org/2000/svg}text')]
+    assert 'Давление Ризб / Руст' in texts and 'Уровень жидкости' in texts
+    assert any(t.startswith('+') and 'кгс/см²' in t for t in texts)
+    assert any(t.startswith('-') and t.endswith(' м') for t in texts)
+    assert '0' in texts

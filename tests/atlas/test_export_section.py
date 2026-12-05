@@ -809,7 +809,7 @@ def test_response_export_uses_filtered_series_and_fits_all_axes(env):
                 samples = [v for s in shown['series'] if s['axis'] == side for v in s['y'] if v is not None]
                 assert (min(samples), max(samples)) == limits
             ranges_with_seven.append(ranges)
-            assert shown['y2']['inverse']
+            assert not shown['y2']['inverse']
         series = chart(names[0], selected)['series']
         assert all(point + ':pressure' not in (s['ids'] or []) for s in series)
         assert any(point + ':level' in (s['ids'] or []) and 19 in s['y'] for s in series)
@@ -841,7 +841,8 @@ def test_response_export_uses_filtered_series_and_fits_all_axes(env):
                 axis = root.find(f".//svg:g[@id='matplotlib.axis_{index}']", namespace)
                 import re
                 texts = [t.text or '' for t in axis.findall('.//svg:text', namespace)]
-                ticks = [float(t.replace(',', '.').replace('−', '-')) for t in texts if re.fullmatch(r'[-−]?\d+(?:[,.]\d+)?', t)]
+                ticks = [float(m.group(1).replace(',', '.').replace('−', '-')) for t in texts
+                         if (m := re.fullmatch(r'([+−-]?\d+(?:[,.]\d+)?)(?: м| кгс/см²)?', t))]
                 assert len(ticks) == 8
                 assert all(v.is_integer() for v in ticks)
                 assert (min(ticks), max(ticks)) == limits
