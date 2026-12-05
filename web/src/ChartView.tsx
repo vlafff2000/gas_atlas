@@ -378,7 +378,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         ...(as.label_rotate ? { rotate: as.label_rotate } : {}),
         ...(a.scale === 'time'
           ? dateFormat ? { formatter: dateFormat } : { formatter: { year: '{yyyy}', month: '{MM}.{yyyy}', day: '{dd}.{MM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', none: '{dd}.{MM}.{yyyy}' } }
-          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: PRESSURE_INK }, level: { color: LEVEL_INK }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)} кгс/см²}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)} м}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
+          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: PRESSURE_INK }, level: { color: LEVEL_INK }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
       },
       splitLine: { show: showGrid && (position === 'y' || position === 'x') && (y || a.scale !== 'category'),
         lineStyle: { color: cs.grid_color || tk.grid, width: cs.grid_width ?? 1, ...(cs.grid_dash ? { type: DASH[cs.grid_dash] } : {}) } },
@@ -633,8 +633,8 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
         const part = (top: number, bottom: number, positive: boolean) => {
           if (bottom - top < 65) return
           const color = positive ? PRESSURE_INK : LEVEL_INK
-          const fullLabel = positive ? 'Давление Ризб / Руст' : 'Уровень жидкости'
-          const label = bottom - top < fullLabel.length * 8 * .55 + 8 ? (positive ? 'Давление' : 'Уровень') : fullLabel
+          const fullLabel = positive ? 'Давление Ризб / Руст, кгс/см²' : 'Уровень жидкости, м'
+          const label = bottom - top < fullLabel.length * 10 * .55 + 8 ? (positive ? 'Ризб / Руст, кгс/см²' : 'Уровень, м') : fullLabel
           const size = Math.min(a.style?.title_size ?? SIZE.title, Math.max(8, (bottom - top - 8) / (label.length * .55)))
           children.push({ type: 'line', shape: { x1: sideX, y1: top + 3, x2: sideX, y2: bottom - 3 }, style: { stroke: color, lineWidth: 1 } })
           for (const y of [top + 3, bottom - 3]) children.push({ type: 'line', shape: { x1: sideX, y1: y, x2: sideX + (right ? -6 : 6), y2: y }, style: { stroke: color, lineWidth: 1 } })
