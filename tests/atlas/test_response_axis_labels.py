@@ -126,3 +126,29 @@ def test_surface_axis_line_colors_follow_series_and_allow_independent_overrides(
     assert '#aa1122' in colors and '#1133bb' in colors
     assert '#ffffff' not in colors
     plt.close(f)
+
+
+def test_surface_tick_and_title_colors_follow_series_and_can_be_set_independently():
+    import matplotlib.pyplot as plt
+    from atlas.engine.core.export import _surface_axis
+
+    traces = [go.Scatter(yaxis='y2', line={'color': '#12ab34'}, meta={'metric': 'level'}),
+              go.Scatter(yaxis='y2', line={'color': '#ef6700'}, meta={'metric': 'p_excess'})]
+    for spec, expected in [({}, ('#12ab34', '#ef6700', '#12ab34', '#ef6700')),
+                           ({'surface_level_line_color': '#010203', 'surface_pressure_line_color': '#040506',
+                             'surface_level_tick_color': '#223344', 'surface_pressure_tick_color': '#556677',
+                             'surface_level_color': '#778899', 'surface_pressure_color': '#8899aa'},
+                            ('#223344', '#556677', '#778899', '#8899aa'))]:
+        cleaned = clean({'axes': {'y2': spec}}).get('axes', {}).get('y2', {})
+        f, ax = plt.subplots()
+        ax.set_ylim(-20, 20)
+        ax.set_yticks([-10, 0, 10])
+        _surface_axis(ax, 'y2', cleaned, 10, traces)
+        ticks = ax.yaxis.get_major_ticks()
+        assert ticks[0].label2.get_color() == expected[0]
+        assert ticks[1].label2.get_color() == '#555555'
+        assert ticks[2].label2.get_color() == expected[1]
+        titles = {t.get_text(): t.get_color() for t in ax.texts}
+        assert titles['Уровень жидкости, м'] == expected[2]
+        assert titles['Давление Ризб / Руст, кгс/см²'] == expected[3]
+        plt.close(f)

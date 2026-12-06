@@ -142,6 +142,23 @@ export function colorOf(chart: Chart) {
 const plotBackground = (chart: Chart) => chart.style?.plot_background || chart.style?.background || (isDarkPalette() ? '#172025' : '#ffffff')
 const displayInk = (color: string, chart: Chart) => readableChartColor(color, plotBackground(chart), isDarkPalette())
 
+
+function surfaceAutoColor(chart: Chart, index: number, positive: boolean): string {
+  const seriesColor = colorOf(chart)
+  const axisName = Y_NAMES[index]
+  const source = (positive: boolean) => {
+    const candidates = chart.series.filter(s => s.axis === axisName && !s.transition)
+    const names = positive ? ['Ризб', 'Руст'] : ['Уровень жидкости']
+    for (const name of names) {
+      const match = candidates.find(s => s.format_label === name || s.name === name)
+      if (match) return match
+    }
+    return candidates.find(s => s.y.some(v => typeof v === 'number' && (positive ? v > 0 : v < 0)))
+  }
+  const s = source(positive)
+  return s ? seriesColor(s) : displayInk(positive ? PRESSURE_INK : LEVEL_INK, chart)
+}
+
 /** Штриховка столбцов (decal ECharts): диагональ, обратная, сетки, точки, горизонталь, вертикаль. */
 function decalOf(kind: NonNullable<Look['hatch']>, color = '#000000') {
   const line = (rotation: number) => ({ symbol: 'rect', dashArrayX: [1, 0], dashArrayY: [2, 3], rotation, color })
@@ -384,7 +401,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         ...(as.label_rotate ? { rotate: as.label_rotate } : {}),
         ...(a.scale === 'time'
           ? dateFormat ? { formatter: dateFormat } : { formatter: { year: '{yyyy}', month: '{MM}.{yyyy}', day: '{dd}.{MM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', none: '{dd}.{MM}.{yyyy}' } }
-          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: displayInk(a.color || PRESSURE_INK, chart) }, level: { color: displayInk(a.color || LEVEL_INK, chart) }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
+          : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: as.surface_pressure_tick_color || a.color || as.surface_pressure_line_color || as.line_color ? displayInk(as.surface_pressure_tick_color || a.color || as.surface_pressure_line_color || as.line_color!, chart) : surfaceAutoColor(chart, Y_NAMES.indexOf(position as YName), true) }, level: { color: as.surface_level_tick_color || a.color || as.surface_level_line_color || as.line_color ? displayInk(as.surface_level_tick_color || a.color || as.surface_level_line_color || as.line_color!, chart) : surfaceAutoColor(chart, Y_NAMES.indexOf(position as YName), false) }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
       },
       splitLine: { show: showGrid && (position === 'y' || position === 'x') && (y || a.scale !== 'category'),
         lineStyle: { color: cs.grid_color || tk.grid, width: cs.grid_width ?? 1, ...(cs.grid_dash ? { type: DASH[cs.grid_dash] } : {}) } },
@@ -621,21 +638,7 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
   const index = yAxesOf(chart).findIndex(surfaceAxis)
   if (index < 0) return []
   const a = yAxisAt(chart, index)
-  const seriesColor = colorOf(chart)
-  const axisName = Y_NAMES[index]
-  const source = (positive: boolean) => {
-    const candidates = chart.series.filter(s => s.axis === axisName && !s.transition)
-    const names = positive ? ['Ризб', 'Руст'] : ['Уровень жидкости']
-    for (const name of names) {
-      const match = candidates.find(s => s.format_label === name || s.name === name)
-      if (match) return match
-    }
-    return candidates.find(s => s.y.some(v => typeof v === 'number' && (positive ? v > 0 : v < 0)))
-  }
-  const autoColor = (positive: boolean) => {
-    const s = source(positive)
-    return s ? seriesColor(s) : displayInk(positive ? PRESSURE_INK : LEVEL_INK, chart)
-  }
+  const autoColor = (positive: boolean) => surfaceAutoColor(chart, index, positive)
   const first = chart.series.flatMap(s => s.x).find(x => x != null)
   if (first == null) return []
   const x = chart.x.scale === 'time' ? toNumber(first, 'time') : Number(first)
@@ -665,7 +668,8 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
           const spec = a.style ?? {}
           const prefix = positive ? 'surface_pressure' : 'surface_level'
           if (spec[`${prefix}_visible`] === false) return
-          const color = displayInk(spec[`${prefix}_color`] || a.color || (positive ? PRESSURE_INK : LEVEL_INK), chart)
+          const titleColor = spec[`${prefix}_color`] || a.color || spec[`${prefix}_line_color`] || spec.line_color
+          const color = titleColor ? displayInk(titleColor, chart) : autoColor(positive)
           const shared = a.label !== SURFACE_AXIS ? a.label.split('\n').map(s => s.trim()).filter(Boolean) : []
           const sharedPart = positive ? shared[shared.length - 1] : shared.length > 1 ? shared[0] : undefined
           const custom = spec[`${prefix}_title`] || sharedPart
