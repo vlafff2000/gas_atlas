@@ -167,7 +167,7 @@ AXIS_FMT = {'color': 'color', 'decimals': ('int', 0, 8), 'date_format': DATE_FOR
             # подписи категорий оси X: переименование («было» -> «стало») и перенос по ширине в знаках (atlas/category_labels.py)
             'category_names': 'names', 'category_wrap': ('int', 0, 80)}
 for _part in ('pressure', 'level'):
-    AXIS_FMT.update({f'surface_{_part}_title': 'text', f'surface_{_part}_color': 'color',
+    AXIS_FMT.update({f'surface_{_part}_line_color': 'color', f'surface_{_part}_title': 'text', f'surface_{_part}_color': 'color',
                      f'surface_{_part}_font': FONTS, f'surface_{_part}_size': ('num', 5, 30),
                      f'surface_{_part}_rotation': ('num', -180, 180), f'surface_{_part}_visible': 'bool',
                      f'surface_{_part}_bold': 'bool', f'surface_{_part}_italic': 'bool'})

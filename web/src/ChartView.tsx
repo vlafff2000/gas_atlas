@@ -373,7 +373,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       nameTextStyle: y && !along
         ? { color: ink, fontSize: as.title_size ?? SIZE.title, fontFamily: family, ...titleFont, align: position === 'y' ? 'left' : 'right', ...(narrow ? { verticalAlign: 'bottom', lineHeight: 20 } : {}), padding: position === 'y' ? [0, 0, 0, -58] : [0, -8 - rightOffset(Y_NAMES.indexOf(position as YName)), 0, 0], rich: nameRich.rich }
         : { color: ink, fontSize: as.title_size ?? SIZE.title, fontFamily: family, ...titleFont, rich: nameRich.rich },
-      axisLine: { onZero: false, show: as.line ?? true, lineStyle: { color: lineColor, width: as.line_width ?? 1 } },
+      axisLine: { onZero: false, show: surfaceAxis(a) ? false : as.line ?? true, lineStyle: { color: lineColor, width: as.line_width ?? 1 } },
       ...(y && rightOffset(Y_NAMES.indexOf(position as YName)) ? { offset: rightOffset(Y_NAMES.indexOf(position as YName)) } : {}),
       axisTick: { ...tickOpt(as.ticks ?? (y ? 'out' : undefined), lineColor, false, 5), },   // засечка категории — посередине столбца, как в файле
       ...(as.minor_ticks || minorGrid ? { minorTick: { ...tickOpt(as.minor_ticks ?? 'none', lineColor, false, 3), ...(minorBy ? { splitNumber: minorBy } : {}) } } : {}),
@@ -621,6 +621,21 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
   const index = yAxesOf(chart).findIndex(surfaceAxis)
   if (index < 0) return []
   const a = yAxisAt(chart, index)
+  const seriesColor = colorOf(chart)
+  const axisName = Y_NAMES[index]
+  const source = (positive: boolean) => {
+    const candidates = chart.series.filter(s => s.axis === axisName && !s.transition)
+    const names = positive ? ['Ризб', 'Руст'] : ['Уровень жидкости']
+    for (const name of names) {
+      const match = candidates.find(s => s.format_label === name || s.name === name)
+      if (match) return match
+    }
+    return candidates.find(s => s.y.some(v => typeof v === 'number' && (positive ? v > 0 : v < 0)))
+  }
+  const autoColor = (positive: boolean) => {
+    const s = source(positive)
+    return s ? seriesColor(s) : displayInk(positive ? PRESSURE_INK : LEVEL_INK, chart)
+  }
   const first = chart.series.flatMap(s => s.x).find(x => x != null)
   if (first == null) return []
   const x = chart.x.scale === 'time' ? toNumber(first, 'time') : Number(first)
@@ -634,6 +649,15 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
       const right = index > 0, sideX = right ? area.x + area.width + 98 : area.x - 98
       const children: Record<string, unknown>[] = []
       if (p0 >= area.y && p0 <= area.y + area.height) children.push({ type: 'line', shape: { x1: area.x, y1: p0, x2: area.x + area.width, y2: p0 }, style: { stroke: tk.muted, lineWidth: 1, lineDash: [5, 4], opacity: .8 } })
+      const topIsPositive = !a.inverse
+      const linePart = (top: number, bottom: number, positive: boolean) => {
+        if (bottom - top < 1 || a.style?.line === false) return
+        const spec = a.style ?? {}, prefix = positive ? 'surface_pressure' : 'surface_level'
+        const stroke = spec[`${prefix}_line_color`] || spec.line_color
+        children.push({ type: 'line', shape: { x1: right ? area.x + area.width : area.x, y1: top, x2: right ? area.x + area.width : area.x, y2: bottom },
+          style: { stroke: stroke ? displayInk(stroke, chart) : autoColor(positive), lineWidth: spec.line_width ?? 1 } })
+      }
+      linePart(area.y, zero, topIsPositive); linePart(zero, area.y + area.height, !topIsPositive)
       if (a.style?.title_visible !== false) {
         const topIsPositive = !a.inverse
         const part = (top: number, bottom: number, positive: boolean) => {
@@ -653,8 +677,10 @@ function surfaceDecoration(chart: Chart, tk: ChartTokens): Record<string, unknow
           const italic = spec[`${prefix}_italic`] ?? spec.title_italic
           const font = spec[`${prefix}_font`] || spec.font || chart.style?.font || 'times'
           const rotation = (spec[`${prefix}_rotation`] ?? 90) * Math.PI / 180
-          children.push({ type: 'line', shape: { x1: sideX, y1: top + 3, x2: sideX, y2: bottom - 3 }, style: { stroke: color, lineWidth: 1 } })
-          for (const y of [top + 3, bottom - 3]) children.push({ type: 'line', shape: { x1: sideX, y1: y, x2: sideX + (right ? -6 : 6), y2: y }, style: { stroke: color, lineWidth: 1 } })
+          const segmentColor = spec[`${prefix}_line_color`] || spec.line_color
+          const stroke = segmentColor ? displayInk(segmentColor, chart) : autoColor(positive)
+          children.push({ type: 'line', shape: { x1: sideX, y1: top + 3, x2: sideX, y2: bottom - 3 }, style: { stroke, lineWidth: 1 } })
+          for (const y of [top + 3, bottom - 3]) children.push({ type: 'line', shape: { x1: sideX, y1: y, x2: sideX + (right ? -6 : 6), y2: y }, style: { stroke, lineWidth: 1 } })
           children.push({ type: 'text', x: sideX + (right ? 13 : -13), y: (top + bottom) / 2, rotation,
             style: { text: label, fill: color, font: `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${size}px ${fontCss(font)}`, align: 'center', verticalAlign: 'middle' } })
         }

@@ -260,12 +260,28 @@ def figure_bytes(fig,fmt='png',*args,**kwargs):
         return _figure_bytes(fig,fmt,*args,**kwargs)
 
 
-def _surface_axis(ax, name, spec, fontsize):
+def _surface_axis(ax, name, spec, fontsize, traces=()):
     """Разные единицы и подписи выше и ниже нуля для оси уровня и давления."""
     from matplotlib.ticker import FuncFormatter
     from matplotlib.transforms import offset_copy
     right = name != 'y'
     pressure, level = '#1684c2', '#07977d'
+    # Цвет берём из уже отформатированного ряда. При нескольких рядах одной
+    # величины используется первый; переходные сегменты не являются измерениями.
+    def series_color(positive):
+        wanted = ('p_excess', 'p_wellhead') if positive else ('level',)
+        candidates = [t for t in traces if (getattr(t, 'yaxis', None) or 'y') == name
+                      and isinstance(t.meta, dict) and t.meta.get('metric') in wanted
+                      and not t.meta.get('response_transition')]
+        if positive:
+            candidates.sort(key=lambda t: wanted.index(t.meta['metric']))
+        for trace in candidates:
+            color = getattr(getattr(trace, 'line', None), 'color', None) or getattr(getattr(trace, 'marker', None), 'color', None)
+            if isinstance(color, str) and color:
+                return color
+        return pressure if positive else level
+    def segment_color(part):
+        return spec.get('surface_' + part + '_line_color') or spec.get('line_color') or series_color(part == 'pressure')
     old = ax.yaxis.get_major_formatter()
     def label(value, pos):
         if abs(value) < 1e-10:
@@ -283,6 +299,14 @@ def _surface_axis(ax, name, spec, fontsize):
     for tick, value in zip(ax.yaxis.get_major_ticks(), ax.get_yticks()):
         color = spec.get('color') or (pressure if value > 0 else level if value < 0 else '#555555')
         tick.label1.set_color(color); tick.label2.set_color(color)
+    # Штатная ось одноцветна, поэтому заменяем её двумя отрезками в координатах данных.
+    spine = ax.spines['right' if right else 'left']
+    spine.set_visible(False)
+    if spec.get('line') is not False:
+        for part, start, end in (('pressure', max(lo, 0), hi), ('level', lo, min(hi, 0))):
+            if end > start:
+                ax.plot([1 if right else 0] * 2, [start, end], transform=ax.get_yaxis_transform(),
+                        color=segment_color(part), linewidth=spec.get('line_width', 1), clip_on=False, zorder=4)
     if spec.get('title_visible') is False:
         return
     side = 1 if right else -1
@@ -302,10 +326,10 @@ def _surface_axis(ax, name, spec, fontsize):
         color = spec.get(prefix + 'color') or spec.get('color') or default_color
         shared_part = shared[-1] if part == 'pressure' and shared else shared[0] if part == 'level' and len(shared) > 1 else None
         text = mpl_text(spec.get(prefix + 'title') or shared_part or default_text)
-        ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=color, linewidth=.7, clip_on=False)
+        ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=segment_color(part), linewidth=.7, clip_on=False)
         for value in (start, end):
             ax.annotate('', xy=(1 if right else 0, value), xycoords=transform, xytext=(-side * 5, 0),
-                        textcoords='offset points', arrowprops={'arrowstyle': '-', 'color': color, 'lw': .7}, annotation_clip=False)
+                        textcoords='offset points', arrowprops={'arrowstyle': '-', 'color': segment_color(part), 'lw': .7}, annotation_clip=False)
         text_transform = offset_copy(transform, fig=ax.figure, x=side * 10, units='points')
         height_pt = abs(end - start) / max(hi - lo, 1e-12) * ax.bbox.height * 72 / ax.figure.dpi
         size = spec.get(prefix + 'size', spec.get('title_size'))
@@ -520,7 +544,7 @@ def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=Fals
                 layout = getattr(fig.layout, 'yaxis' if name == 'y' else 'yaxis' + name[1:])
                 if (fig.layout.meta or {}).get('surface_axis') == name or layout.title.text == EXCESS_AXIS_LABEL:
                     spec = ((fig.layout.meta or {}).get('style') or {}).get('axes', {}).get(name, {})
-                    _surface_axis(target, name, spec, base)
+                    _surface_axis(target, name, spec, base, fig.data)
             for top in overlays.values():sync(bases[id(top)],top)
             moves=((fig.layout.meta.get('style') or {}).get('chart') or {}).get('elements') if isinstance(fig.layout.meta,dict) else None
             missing=[]
