@@ -83,9 +83,9 @@ export interface TableMerge { first: number; last: number; columns: string[] }
 /** Ручное оформление оси; пусто — авто (atlas/chart_style.py). */
 export type TickMark = 'out' | 'in' | 'cross' | 'none'
 export interface AxisStyle {
-  surface_pressure_title?: string; surface_pressure_color?: string; surface_pressure_font?: string; surface_pressure_size?: number
+  surface_pressure_line_color?: string; surface_pressure_title?: string; surface_pressure_color?: string; surface_pressure_font?: string; surface_pressure_size?: number
   surface_pressure_rotation?: number; surface_pressure_visible?: boolean; surface_pressure_bold?: boolean; surface_pressure_italic?: boolean
-  surface_level_title?: string; surface_level_color?: string; surface_level_font?: string; surface_level_size?: number
+  surface_level_line_color?: string; surface_level_title?: string; surface_level_color?: string; surface_level_font?: string; surface_level_size?: number
   surface_level_rotation?: number; surface_level_visible?: boolean; surface_level_bold?: boolean; surface_level_italic?: boolean
   title_visible?: boolean; decimals?: number; date_format?: string; font?: string; tick_size?: number; title_size?: number
   title_bold?: boolean; title_italic?: boolean; tick_bold?: boolean; tick_italic?: boolean

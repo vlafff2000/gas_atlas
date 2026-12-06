@@ -179,7 +179,7 @@ def response_chart(part: pd.DataFrame, metric: str, title: str, chart_id: str, p
                 dash='solid', width=2.0, markers=True, symbol={'level': 'circle', 'pressure': 'diamond', 'p_excess': 'square', 'p_wellhead': 'triangle'}[field],
                 hollow=field == 'level' and semantic, legend=legend_key not in legends,
                 axis='y2' if dual and field != 'pressure' else 'y',
-                labels=labels, ids=ids, dataset=RESPONSE, format_label=label if field in ('p_excess', 'p_wellhead') else pressure_label))
+                labels=labels, ids=ids, dataset=RESPONSE, format_label=label))
             legends.add(legend_key)
             for (source, target), segments in links.items():
                 if source != field:

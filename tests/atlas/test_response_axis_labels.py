@@ -100,3 +100,29 @@ def test_export_preview_and_download_keep_independent_title_format_and_position(
     assert not second.json()['missing']
     archive = client.post(root + '/archive', json={'form': form})
     assert archive.status_code == 200 and not archive.json()['errors'], archive.text
+
+
+def test_surface_axis_line_colors_follow_series_and_allow_independent_overrides():
+    import matplotlib.pyplot as plt
+    from atlas.engine.core.export import _surface_axis
+
+    traces = [go.Scatter(yaxis='y2', line={'color': '#12ab34'}, meta={'metric': 'level'}),
+              go.Scatter(yaxis='y2', line={'color': '#cb9012'}, meta={'metric': 'p_excess'})]
+    f, ax = plt.subplots()
+    ax.set_ylim(-20, 20)
+    _surface_axis(ax, 'y2', {'title_visible': False}, 10, traces)
+    colors = [line.get_color() for line in ax.lines]
+    assert '#12ab34' in colors and '#cb9012' in colors
+    assert not ax.spines['right'].get_visible()
+    plt.close(f)
+
+    spec = clean({'axes': {'y2': {'surface_pressure_line_color': '#aa1122',
+                                    'surface_level_line_color': '#1133bb',
+                                    'surface_level_color': '#ffffff'}}})['axes']['y2']
+    f, ax = plt.subplots()
+    ax.set_ylim(-20, 20)
+    _surface_axis(ax, 'y2', spec, 10, traces)
+    colors = [line.get_color() for line in ax.lines]
+    assert '#aa1122' in colors and '#1133bb' in colors
+    assert '#ffffff' not in colors
+    plt.close(f)
