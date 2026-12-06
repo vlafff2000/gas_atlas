@@ -297,7 +297,8 @@ def _surface_axis(ax, name, spec, fontsize, traces=()):
     shared = [part.strip() for part in title.split('\n') if part.strip()] if title != EXCESS_AXIS_LABEL else []
     ax.set_ylabel('')
     for tick, value in zip(ax.yaxis.get_major_ticks(), ax.get_yticks()):
-        color = spec.get('color') or (pressure if value > 0 else level if value < 0 else '#555555')
+        part = 'pressure' if value > 0 else 'level' if value < 0 else None
+        color = (spec.get('surface_' + part + '_tick_color') or spec.get('color') or segment_color(part)) if part else (spec.get('color') or '#555555')
         tick.label1.set_color(color); tick.label2.set_color(color)
     # Штатная ось одноцветна, поэтому заменяем её двумя отрезками в координатах данных.
     spine = ax.spines['right' if right else 'left']
@@ -323,7 +324,7 @@ def _surface_axis(ax, name, spec, fontsize, traces=()):
         prefix = 'surface_' + part + '_'
         if spec.get(prefix + 'visible') is False:
             continue
-        color = spec.get(prefix + 'color') or spec.get('color') or default_color
+        color = spec.get(prefix + 'color') or spec.get('color') or segment_color(part)
         shared_part = shared[-1] if part == 'pressure' and shared else shared[0] if part == 'level' and len(shared) > 1 else None
         text = mpl_text(spec.get(prefix + 'title') or shared_part or default_text)
         ax.plot([1 if right else 0] * 2, [start, end], transform=transform, color=segment_color(part), linewidth=.7, clip_on=False)

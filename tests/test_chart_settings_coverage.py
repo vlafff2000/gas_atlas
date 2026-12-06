@@ -30,6 +30,11 @@ SPECIAL_OK = {'markerColor': 'markerColor', 'break_from': 'break_from', 'break_t
 
 
 def _reachable(key: str) -> bool:
+    # Поля полуосей создаются циклом pressure/level и шаблоном surface_${part}.
+    surface = re.fullmatch(r'surface_(pressure|level)_(.+)', key)
+    if surface:
+        return ('`surface_${part}`' in FORMAT_SRC and
+                ('set({ [`${key}_' + surface.group(2) + '`]:') in FORMAT_SRC)
     if key in SPECIAL_OK:
         return re.search(r'\b%s\b' % key, FORMAT_SRC) is not None
     return re.search(SETTER % re.escape(key), FORMAT_SRC) is not None

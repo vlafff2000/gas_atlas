@@ -414,6 +414,7 @@ export function AxisStyleFields({ value: f, set, time, categories, surface }: Se
         const key = `surface_${part}` as const
         const pressure = part === 'pressure'
         return <FormatGroup key={part} title={pressure ? 'Подпись давления' : 'Подпись уровня жидкости'}>
+          <Color label="Цвет чисел делений (авто — цвет полуоси)" value={f[`${key}_tick_color`]} onChange={v => set({ [`${key}_tick_color`]: v })} />
           <Color label="Цвет полуоси (авто — цвет ряда)" value={f[`${key}_line_color`]} onChange={v => set({ [`${key}_line_color`]: v })} />
           <Flag label="Показывать подпись" value={f[`${key}_visible`] !== false} onChange={v => set({ [`${key}_visible`]: v })} />
           <Commit label="Текст" value={f[`${key}_title`]} placeholder={pressure ? 'Давление Ризб / Руст, кгс/см²' : 'Уровень жидкости, м'} onChange={v => set({ [`${key}_title`]: v || undefined })} />
