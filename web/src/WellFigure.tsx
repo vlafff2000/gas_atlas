@@ -199,6 +199,7 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
   const zoom = useDepthView([d.top, d.bottom], { vbH: height, y0: HEAD, h: H })
   const clip = useId()
   const [v0, v1] = zoom.view
+  const [cursor, setCursor] = useState<number | null>(null)
   const y = (m: number) => HEAD + (m - v0) / (v1 - v0) * H
   const abs = d.axis === 'abs' && d.alt !== null
   const toV = (m: number) => (abs ? (d.alt as number) - m : m)          // MD → значение на оси (а.о. = альтитуда − MD)
@@ -210,7 +211,14 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
   const W = AXIS + PERF + 8 + d.tracks.length * (TW + PAD) + 150
   const gx = (ti: number) => AXIS + PERF + 8 + ti * (TW + PAD)
   return (
-    <svg ref={zoom.ref} className="well-planshet zoomable" viewBox={`0 0 ${W} ${height}`} role="img" aria-label="Планшет ГИС по глубине">
+    <svg ref={zoom.ref} className="well-planshet zoomable" viewBox={`0 0 ${W} ${height}`} role="img" aria-label="Планшет ГИС по глубине"
+      onPointerLeave={() => setCursor(null)}
+      onPointerMove={e => {
+        const matrix = e.currentTarget.getScreenCTM()
+        if (!matrix || e.buttons) { setCursor(null); return }
+        const { x, y: py } = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse())
+        setCursor(x >= AXIS && x <= W - 150 && py >= HEAD && py <= HEAD + H ? py : null)
+      }}>
       <defs>
         <pattern id="pl-perf" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <rect width="6" height="6" fill="#fecdd3" /><line x1="0" y1="0" x2="0" y2="6" stroke="#e11d48" strokeWidth="2" />
@@ -271,6 +279,11 @@ export function WellPlanshet({ d }: { d: Extract<FigureData, { kind: 'planshet' 
                 {`⚑ ${n.kind}${n.pack ? ` (${n.pack})` : ''}`}<title>{`Пометка ГИС: ${n.kind}`}</title></text>))}
           </g>)
       })}
+      {cursor !== null && <g data-export="skip" pointerEvents="none">
+        <line x1={AXIS} x2={W - 150} y1={cursor} y2={cursor} stroke="#475569" strokeDasharray="4 3" />
+        <text x={AXIS - 6} y={cursor - 4} textAnchor="end" fill="#334155" fontSize="12"
+          stroke="#fff" strokeWidth="3" paintOrder="stroke">{ru(toV(v0 + (cursor - HEAD) / H * (v1 - v0)))}</text>
+      </g>}
       {packs.map((p, i) => (
         <g key={p}><rect x={W - 142} y={HEAD + i * 20} width="12" height="12" fill={color(p)} /><text x={W - 124} y={HEAD + i * 20 + 10} className="schematic-tick-text" style={{ fontSize: 14 }}>{p}</text></g>))}
       <g><rect x={W - 142} y={HEAD + packs.length * 20} width="12" height="12" fill={GRAY} />
@@ -290,6 +303,7 @@ export function FigureView({ chart: given, module }: { chart: Chart; module?: st
     const svg = box.current?.querySelector('svg')
     if (!svg) throw new Error('Рисунок ещё не готов.')
     const clone = svg.cloneNode(true) as SVGSVGElement
+    clone.querySelectorAll('[data-export=skip]').forEach(node => node.remove())
     const bg = chart.style?.background
     if (bg) clone.style.background = bg
     clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg')

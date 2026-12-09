@@ -26,6 +26,8 @@ interface Props {
   onAssign?: (changes: Assignments, journal: string) => Promise<void>
   onLoad?: () => Promise<Table>      // для таблицы с `deferred`: полные строки
   onRow?: (index: number) => void    // щелчок по строке (индекс в исходной таблице); для журнала проверки импорта
+  selectedRowId?: string | null
+  rowHint?: string
   rowOpen?: (index: number) => boolean   // строку можно открыть (иначе щелчок не работает)
   docked?: boolean                   // внутри единой области таблиц: без сворачивания, большая таблица грузится при показе
   onWell?: (well: string) => void   // «Скважина» в ячейке открывает эту скважину в приложении (приоритетнее ссылки на карты)
@@ -48,7 +50,7 @@ async function copyText(text: string): Promise<void> {
   if (!ok) throw new Error('Не удалось скопировать: браузер не дал доступ к буферу обмена.')
 }
 
-export function TableView({ table: given, onDownload, onApply, onAssign, onLoad, onRow, rowOpen, onWell, mapLink, docked }: Props) {
+export function TableView({ table: given, onDownload, onApply, onAssign, onLoad, onRow, rowOpen, selectedRowId, rowHint, onWell, mapLink, docked }: Props) {
   const [loaded, setLoaded] = useState<Table | null>(null)
   const [loading, setLoading] = useState(false)
   useEffect(() => { setLoaded(null) }, [given])
@@ -95,7 +97,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
     if (!row || !box) return
     const top = row.offsetTop, h = row.offsetHeight
     if (top < box.scrollTop + 40 || top + h > box.scrollTop + box.clientHeight) box.scrollTop = Math.max(0, top - box.clientHeight / 2)
-  }, [near])
+  }, [near, selectedRowId])
   const [sort, setSort] = useState<{ col: number; dir: 1 | -1 } | null>(null)
   const [limit, setLimit] = useState(PAGE)
   const action = table.action?.kind === 'exclude' ? table.action : null
@@ -211,10 +213,10 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
                 const on = id !== undefined && checked.has(id)
                 const changed = (id !== undefined && on !== initial.has(id)) || rowChanged(i)
                 return (
-                  <tr key={i} className={(on ? 'is-excluded' : '') + (changed ? ' is-changed' : '') + (near.has(i) ? ' is-synced' : '') + (onRow && (!rowOpen || rowOpen(i)) ? ' clickable' : '')}
+                  <tr key={i} className={(on ? 'is-excluded' : '') + (changed ? ' is-changed' : '') + ((near.has(i) || (selectedRowId && id === selectedRowId)) ? ' is-synced' : '') + (onRow && (!rowOpen || rowOpen(i)) ? ' clickable' : '')}
                       onMouseEnter={syncOn && times[i] != null ? () => publish(myId.current, 'time', times[i]) : undefined}
                       onClick={onRow && (!rowOpen || rowOpen(i)) ? () => onRow(i) : undefined}
-                      title={onRow && (!rowOpen || rowOpen(i)) ? 'Открыть эту строку в таблице файла' : undefined}>
+                      title={onRow && (!rowOpen || rowOpen(i)) ? rowHint ?? 'Открыть эту строку в таблице файла' : undefined}>
                     {action && <td className="check">{id ? <input type="checkbox" checked={on} onChange={() => flip(id)} aria-label={action.column ?? 'Исключить'} /> : null}</td>}
                     {table.columns.map((c, k) => paint.covered.has(i + ':' + k) ? null : assign?.editable.includes(c.key) ? (
                       <td key={c.key} className="edit">

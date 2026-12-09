@@ -273,7 +273,7 @@ function DynamicChoice({ spec, project, param: p, values, onChange, onOptions }:
       <span className="field-label">{p.label}<HelpMark param={p} /></span>
       <select value={value} disabled={options === undefined} onChange={e => onChange(e.target.value)}>
         {value && !list.includes(value) && <option value={value}>{value}</option>}
-        {list.map(o => <option key={o} value={o}>{p.prefix + o}</option>)}
+        {list.map(o => <option key={o} value={o}>{o ? p.prefix + o : p.empty}</option>)}
       </select>
     </label>
   )
