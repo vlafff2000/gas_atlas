@@ -58,6 +58,17 @@ class PseudoPressure:
         return float(brentq(lambda p: float(self(p)) - value, self.pressure[0], self.pressure[-1]))
 
 
+def radial_kh(slope, q_thousand, temperature_c):
+    """kh (мД·м) из наклона m(P) по log10(H) для радиального притока.
+
+    Q задан при 20 °C, 101325 Па и Z=1. Бар²/(мПа·с) переводим в Па²/(Па·с).
+    """
+    standard_rate = q_thousand * 1000 / 86400
+    slope_si = abs(slope) * 1e13
+    kh_si = standard_rate * 101325 * (temperature_c + 273.15) * np.log(10) / (2 * np.pi * 293.15 * slope_si)
+    return kh_si / 9.869233e-16
+
+
 def horner(result, part, gaps, elapsed, record, params):
     quality = str(part.location.iloc[0]) == 'downhole' and params['horner_confirm']
     if not quality or params['flow_hours'] <= 0:
@@ -123,5 +134,19 @@ def horner(result, part, gaps, elapsed, record, params):
          Column('r2', 'R²', kind='number'), Column('extrapolated', 'Экстраполяция давления, абс.', 'бар', kind='number')],
         note='Экстраполяция зависит от выбранного интервала и допущения о постоянном предшествующем дебите. '
              'Высокий R² сам по себе не подтверждает радиальный режим.'))
+    if params['horner_q'] > 0 and params['horner_temperature'] is not None:
+        temp = params['horner_temperature']
+        kh = radial_kh(slope, params['horner_q'], temp)
+        h = params['horner_thickness']
+        result.tables.append(Table('horner-rock', 'Параметры радиального участка', pd.DataFrame([{
+            'q': params['horner_q'], 'temperature': temp, 'h': h or None, 'kh': kh, 'k': kh / h if h > 0 else None,
+        }]), [Column('q', 'Q перед остановкой', 'тыс. м³/сут', kind='number'),
+              Column('temperature', 'Температура пласта', '°C', kind='number'),
+              Column('h', 'Эффективная толщина', 'м', kind='number'), Column('kh', 'Оценка kh', 'мД·м', 3, 'number'),
+              Column('k', 'Оценка проницаемости', 'мД', 3, 'number')],
+            note='Оценка по наклону псевдодавления в модели радиального притока. '
+                 'Q приведён к 20 °C, 1,01325 бар и Z=1. Проницаемость k = kh/h доступна при заданной толщине.'))
+    else:
+        result.notes.append(Note('Для оценки kh введите постоянный расход перед остановкой и температуру пласта.'))
     if extrapolated is None:
         result.notes.append(Note('Экстраполяция вышла за пределы PVT. Давление не определено.', level='warning'))
