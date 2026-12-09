@@ -51,6 +51,7 @@ export interface Project {
   /** Объект (ПХГ) проекта; если не задан — название проекта. */
   object: string
   object_set: boolean
+  storage_engine?: 'parquet' | 'duckdb'
   demo: boolean
   updated: string
   revision: number

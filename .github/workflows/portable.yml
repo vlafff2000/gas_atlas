@@ -56,6 +56,8 @@ jobs:
           export PYTHONNOUSERSITE=1 PYTHONUTF8=1
           "$PY" -s -X utf8 -c "import http.server, urllib.parse, urllib.request, email.utils, json, logging, zipfile, sqlite3, ssl; print('stdlib ok', __import__('sys').version.split()[0])"
           if [ -f python/python.exe ]; then "$PY" -s -c "import pythoncom, pywintypes, win32api, win32com.shell.shell; print('pywin32 ok')"; fi
+          "$PY" -s -c "from atlas.engine.core.storage import Store; import pandas as pd, tempfile; t=tempfile.TemporaryDirectory(); store=Store(t.name); pid=store.create('DuckDB', engine='duckdb'); store.commit(pid, {'well_geo': pd.DataFrame({'well': ['17']})}); assert store.load(pid)[1]['well_geo']['well'].tolist() == ['17']; print('DuckDB works')"
+
       - name: Start the menu, main apps and the balance model from the unpacked archive
         run: |
           cd t/PXG_Unified
@@ -86,7 +88,7 @@ jobs:
           for image in centos:7 almalinux:8; do
             echo "== $image"
             docker run --rm -v "$PWD/t/PXG_Unified:/app" "$image" \
-              bash -c 'cd /app && PYTHONNOUSERSITE=1 python/bin/python3.13 -s -c "import atlas, pxg_hub, pxg_base, gsp_maps, schedule_pxg, pandas, numpy, openpyxl, xlsxwriter, odf, plotly, matplotlib; print(\"imports ok\")"'
+              bash -c 'cd /app && PYTHONNOUSERSITE=1 python/bin/python3.13 -s -c "import atlas, pxg_hub, pxg_base, gsp_maps, schedule_pxg, pandas, numpy, openpyxl, xlsxwriter, odf, plotly, matplotlib, duckdb; print(\"imports ok\")"'
           done
       - uses: actions/upload-artifact@v4
         with:

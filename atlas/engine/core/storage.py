@@ -1,4 +1,4 @@
-"""Atomic snapshot projects (Parquet), SQLite audit log, guarded backup import."""
+"""Atomic Parquet or DuckDB snapshots, SQLite audit log, guarded backup import."""
 from __future__ import annotations
 import contextlib
 import datetime as dt
@@ -14,15 +14,17 @@ import sqlite3
 import tempfile
 import uuid
 import zipfile
-import pyarrow as pa
+import pyarrow.parquet as pq
 import pandas as pd
 import portalocker
 from .config import DEFAULT_SETTINGS, STORAGE, VERSION
+from . import snapshot_tables as tables
 from .storage_path import project_folder
 
 def _keep_snapshots():
     try: return max(2,int(os.environ.get('GAS_ATLAS_SNAPSHOTS','10')))
     except ValueError: return 10
+PORTABLE_PROJECT_META = ('well_presets.json', 'folder_loads.json')
 NO_DATA='none'   # «копия» до первого импорта: проект без данных
 KEEP_SNAPSHOTS=_keep_snapshots()   # копий данных на проект: для отката импорта (было 2)
 
@@ -82,7 +84,12 @@ class Store:
             except (ValueError,OSError): continue
         return sorted(out,key=lambda x:x['updated'],reverse=True)
 
-    def create(self, name, demo=False, obj=''):
+    def create(self, name, demo=False, obj='', engine=None):
+        engine = engine or os.environ.get('GAS_ATLAS_STORAGE_ENGINE', 'parquet').strip().lower()
+        if engine not in ('parquet', 'duckdb'):
+            raise ValueError('Формат хранения должен быть parquet или duckdb.')
+        if engine == 'duckdb':
+            tables.duckdb_module()
         name = project_name(name)
         pid = uuid.uuid4().hex
         with portalocker.Lock(str(self.root / '.project-names.lock'), timeout=30):
@@ -98,7 +105,7 @@ class Store:
             (path / 'originals').mkdir()
             manifest = {'id': pid, 'name': name, 'demo': demo, 'version': VERSION, 'revision': 0,
                         'updated': dt.datetime.now(dt.timezone.utc).isoformat(), 'tables': {}, 'snapshot': None,
-                        'settings': dict(DEFAULT_SETTINGS), 'groups': {}, 'imports': [], 'object': clean_object(obj)}
+                        'settings': dict(DEFAULT_SETTINGS), 'groups': {}, 'imports': [], 'object': clean_object(obj), 'storage_engine': engine}
             atomic_json(path / 'manifest.json', manifest)
         self.event(pid, 'Создание', {'name': name})
         return pid
@@ -107,11 +114,9 @@ class Store:
         return json.loads((self.path(pid)/'manifest.json').read_text('utf8'))
 
     def load(self,pid):
-        m=self.manifest(pid); data={}
-        if m['snapshot']:
-            for name in m['tables']:
-                data[name]=pd.read_parquet(self.path(pid)/'snapshots'/m['snapshot']/(name+'.parquet'))
-        return m,data
+        m = self.manifest(pid)
+        folder = self.path(pid) / 'snapshots' / str(m['snapshot'])
+        return m, tables.read_snapshot(folder, m['tables']) if m['snapshot'] else {}
 
     @contextlib.contextmanager
     def lock(self,pid):
@@ -135,12 +140,7 @@ class Store:
                 try:
                     for name,frame in frames.items():
                         if name not in ('production','gdi','response','object_pressure','operations','water','bottom','construction','pressure_match','plan','ggh','water_factor','annulus','elpro','gas_db','well_geo','gis_packs','gis_observations','gis_intervals','gis_thermobaric','gis_filling','gis_annotations','krs_works','krs_priority','krs_plan','gdi_program','gdi_sand','pressure_survey','gdi_trace','gis_las'): raise ValueError('Неизвестный модуль')
-                        clean=frame.copy(deep=False);clean.attrs={}
-                        try:clean.to_parquet(dest/(name+'.parquet'),index=False,compression='zstd')
-                        except (pa.ArrowTypeError,pa.ArrowInvalid):       # столбец смешанных типов (числа и текст): текст, пропуски остаются пропусками
-                            for col in clean.columns[clean.dtypes.eq(object)]:
-                                clean[col]=clean[col].map(lambda v:v if v is None or (isinstance(v,float) and v!=v) else str(v))
-                            clean.to_parquet(dest/(name+'.parquet'),index=False,compression='zstd')
+                    tables.write_snapshot(dest, frames, m.get('storage_engine', 'parquet'))
                 except Exception:
                     shutil.rmtree(dest); raise
                 m['snapshot']=snap; m['tables']={k:len(v) for k,v in frames.items()}
@@ -182,7 +182,7 @@ class Store:
         if not re.fullmatch(r'[0-9a-f]{32}',str(snapshot)): raise ValueError('Неверная копия данных')
         src=self.path(pid)/'snapshots'/snapshot
         if not src.is_dir(): raise ValueError('Эта копия данных уже удалена: хранятся последние %d.'%KEEP_SNAPSHOTS)
-        frames={f.stem:pd.read_parquet(f) for f in sorted(src.glob('*.parquet'))}
+        frames=tables.read_snapshot(src)
         return self.commit(pid,frames,expected=expected,action='Откат данных',details={'restored_snapshot':snapshot})
 
     def keep_original(self,pid,path):
@@ -199,15 +199,28 @@ class Store:
             with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
                 z.writestr('manifest.json',json.dumps(m,ensure_ascii=False))
                 if m['snapshot']:
-                    for name in m['tables']: z.write(self.path(pid)/'snapshots'/m['snapshot']/(name+'.parquet'),'data/'+name+'.parquet')
+                    folder = self.path(pid) / 'snapshots' / m['snapshot']
+                    if (folder / tables.DUCK_FILE).is_file():
+                        with tables.connection(folder / tables.DUCK_FILE, read_only=True) as db:
+                            for name in m['tables']:
+                                table = tables.duck_arrow(db, name)
+                                with z.open('data/' + name + '.parquet', 'w', force_zip64=True) as out:
+                                    pq.write_table(table, out, compression='zstd')
+                    else:
+                        for name in m['tables']:
+                            z.write(folder / (name + '.parquet'), 'data/' + name + '.parquet')
                 if originals:
                     for p in (self.path(pid)/'originals').iterdir(): z.write(p,'originals/'+p.name)
                 for p in (self.path(pid)/'exports').glob('*'):
                     if p.is_file():z.write(p,'exports/'+p.name)
+                for name in PORTABLE_PROJECT_META:
+                    path = self.path(pid) / name
+                    if path.is_file():
+                        z.write(path, 'project/' + name)
                 z.writestr('history.csv',self.history(pid).to_csv(index=False))
             return buf.getvalue()
 
-    def restore(self,content):
+    def restore(self,content,engine=None):
         with zipfile.ZipFile(io.BytesIO(content)) as z:
             if sum(i.file_size for i in z.infolist())>3*1024**3: raise ValueError('Архив больше 3 ГБ после распаковки')
             names=z.namelist()
@@ -225,7 +238,8 @@ class Store:
                      'gis_las': {'well','record','file','sample','curve','unit','depth_m','value'}}[name]
                 if not req<=set(df): raise ValueError('Неполные данные в архиве')
                 data[name]=df
-            pid=self.create(m.get('name','Восстановленный проект')+' (копия)',m.get('demo',False),m.get('object',''))
+            pid=self.create(m.get('name','Восстановленный проект')+' (копия)',m.get('demo',False),m.get('object',''),
+                            engine=engine or m.get('storage_engine'))
             for n in names:
                 if n.startswith('originals/') and len(Path(n).parts)==2:
                     (self.path(pid)/n).write_bytes(z.read(n))
@@ -233,6 +247,10 @@ class Store:
             for n in names:
                 if n.startswith('exports/') and len(Path(n).parts)==2:
                     (self.path(pid)/'exports').mkdir(exist_ok=True);(self.path(pid)/n).write_bytes(z.read(n))
+            for name in PORTABLE_PROJECT_META:
+                archived = 'project/' + name
+                if archived in names:
+                    (self.path(pid) / name).write_bytes(z.read(archived))
             if 'history.csv' in names:
                 history=pd.read_csv(io.BytesIO(z.read('history.csv'))).fillna('')
                 if {'Дата','Действие','Подробности'}<=set(history):

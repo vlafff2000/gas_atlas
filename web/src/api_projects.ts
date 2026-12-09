@@ -111,7 +111,7 @@ export const projectsApi = {
   details: (pid: string) => request<ProjectDetails>(`${P(pid)}/details`),
   setObject: (pid: string, object: string, revision: number) => request<Project>(`${P(pid)}/object`, json('POST', { object, revision })),
   rename: (pid: string, name: string, revision: number) => request<Project>(`${P(pid)}/rename`, json('POST', { name, revision })),
-  copy: (pid: string) => request<Project>(`${P(pid)}/copy`, json('POST', {})),
+  copy: (pid: string, engine?: 'duckdb' | 'parquet') => request<Project>(`${P(pid)}/copy`, json('POST', { engine })),
   settings: (pid: string, values: Record<string, unknown>) =>
     request<Project>(`${P(pid)}/settings`, json('PATCH', { values })),
   versions: (pid: string) => request<{ versions: DataVersion[]; keep: number }>(`${P(pid)}/versions`),

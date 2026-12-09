@@ -212,7 +212,10 @@ def routes(projects: Projects) -> list[Route]:
         """«Создать копию проекта с данными и настройками» — как в 5.8: восстановление из полной копии."""
         pid = request.path_params['pid']
         projects.manifest(pid)
-        new = projects.store.restore(projects.store.backup(pid, True))
+        engine = body.get('engine')
+        if engine is not None and engine not in ('duckdb', 'parquet'):
+            raise ValueError('Формат хранения должен быть parquet или duckdb.')
+        new = projects.store.restore(projects.store.backup(pid, True), engine=engine)
         return JSONResponse(projects.summary(projects.manifest(new)), status_code=201)
 
     def backup(request, body):
