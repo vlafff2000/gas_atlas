@@ -11,7 +11,7 @@ MODULES = {'production': 'Производительность скважин', 
 COLORS = ['#dc3545', '#2563eb', '#169b62', '#ed8b23', '#9955cc', '#149ba5', '#bd548d', '#8c7542']
 DEFAULT_SETTINGS = {'season_start': 11, 'season_end': 4, 'r2_threshold': 0.95,
                     'working_horizons': [], 'pressure_unit': 'кгс/см²', 'panels': {},
-                    'manometer_wells':[], 'object_pressure_horizons':[],
+                    'manometer_wells':[], 'response_auto_outliers': True, 'object_pressure_horizons':[],
                     'chart_style':{'grid':True,'legend':True,'autoscale':True}}
 
 def natural_key(value):

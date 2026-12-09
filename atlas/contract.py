@@ -551,6 +551,7 @@ class Data(Mapping):
         self.mapping: dict[str, dict[str, str]] = {}    # скважина -> {'group': ..., 'subgroup': ...}
         # Сведения о проекте (atlas.projects.ProjectInfo): name, demo, tables, history(), catalog(). Задаёт ядро.
         self.project: Any = None
+        self.response_outliers: pd.DataFrame | None = None
         self.model_notes: list[str] = []                 # заметки о выбранных моделях tNav, которые не прочитались
         self.wells: list[str] = []                       # все скважины проекта (по всем наборам), по номеру
         # Данные до фильтра скважин вкладки (None — фильтра нет): итоги по объекту считаются по ним, фильтр лишь скрывает скважины.
