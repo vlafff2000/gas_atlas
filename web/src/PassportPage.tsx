@@ -84,6 +84,10 @@ export function PassportPage({ project, onProject }: { project: Project; onProje
         <div>
           <h1>Паспорт скважины</h1>
           <p className="lede">Работа скважины, конструкция у забоя, ГДИ и КРС на одной странице; то же — в PDF.</p>
+          {well && <div className="toolbar">
+            <a href={'#/research?' + new URLSearchParams({ well, view: 'gdi' })}>Исследования ГДИ</a>
+            <a href={'#/research?' + new URLSearchParams({ well, view: 'gis' })}>Планшет ГИС</a>
+          </div>}
         </div>
       </header>
       {!info ? <p className="muted loading-line">Загрузка…</p> : info.wells.length === 0 ? (

@@ -32,7 +32,7 @@ import { EmptyProjectSteps, hasData, NewProjectSteps } from './FirstSteps'
 import { HelpPage } from './HelpPage'
 import { SectionSearch, type Section } from './SectionSearch'
 import { WindowButtons } from './WindowButtons'
-import { useShared } from './windows'
+import { openSecondWindow, useShared } from './windows'
 import { ResourceBadge } from './ResourceBadge'
 import { chartColumns, sidebarCollapsed, theme, thinCharts, usePref, type Theme } from './chartPrefs'
 
@@ -51,7 +51,7 @@ export function App() {
   const [projects, setProjects] = useState<Project[] | null>(null)
   const [fatal, setFatal] = useState<string | null>(null)
   const [projectId, setProjectId] = useState<string | null>(remembered.get('project', null))
-  const [moduleId, setModuleId] = useState<string | null>(location.hash.slice(2) || remembered.get('module', null))
+  const [moduleId, setModuleId] = useState<string | null>(location.hash.slice(2).split('?')[0] || remembered.get('module', null))
 
   useShared('project', projectId, setProjectId)
   const loadProjects = useCallback(() => api.projects().then(setProjects), [])
@@ -70,10 +70,10 @@ export function App() {
   useEffect(() => {
     if (!spec || page) return
     remembered.set('module', spec.id)
-    if (location.hash !== '#/' + spec.id) history.replaceState(null, '', '#/' + spec.id)
+    if (location.hash.split('?')[0] !== '#/' + spec.id) history.replaceState(null, '', '#/' + spec.id)
   }, [spec, page])
   useEffect(() => {
-    const onHash = () => setModuleId(location.hash.slice(2))
+    const onHash = () => setModuleId(location.hash.slice(2).split('?')[0])
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -320,6 +320,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const [result, setResult] = useState<Result | null>(null)
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [excludeMode, setExcludeMode] = useState(false)
+  const [researchPoint, setResearchPoint] = useState<string | null>(null)
+  const research = spec.id === 'research'
+  useShared(research ? `research:${project.id}` : '', research ? params : null, next => {
+    if (research && next) setParams(next)
+  })
+  useEffect(() => { setResearchPoint(null) }, [params?.research, params?.well, params?.season])
   const [toast, setToast] = useState<{ text: string; undo: boolean } | null>(null)
   const [pageSize, setPageSize] = useState<number>(remembered.get('chartPage', 6))
   const [page, setPage] = useState(1)
@@ -339,7 +345,11 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       // прежний общий фильтр проекта — начальный фильтр вкладки, у которой своего ещё нет
       const legacy = project.settings.well_filter
       const own = 'well_filter' in local || 'well_filter' in (state.panel ?? {}) || !legacy ? {} : { well_filter: legacy }
-      setParams(withSettings(spec, { ...base, ...own, ...local }, project))
+      const query = research ? new URLSearchParams(location.hash.split('?')[1]) : null
+      const well = query?.get('well')
+      const fromPassport = well ? { well, well_filter: null, season: '', research: '', gis_seasons: [],
+        view: query?.get('view') === 'gis' ? 'gis' : 'gdi' } : {}
+      setParams(withSettings(spec, { ...base, ...own, ...local, ...fromPassport }, project))
     })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -420,6 +430,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const refreshProject = useCallback(() => api.project(project.id).then(onProject), [project.id, onProject])
 
   const changeParams = async (next: Params) => {
+    if (research && params) {
+      if (next.view !== params.view && next.well === params.well) next = { ...next, well: '', research: '', gis_seasons: [] }
+      else if (next.well !== params.well && next.research === params.research && next.view === params.view)
+        next = { ...next, research: '', gis_seasons: [] }
+      else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
+    }
     for (const p of spec.params) {
       if (p.setting && next[p.name] !== params?.[p.name]) {
         try { onProject(await api.saveSettings(project.id, { [p.setting]: next[p.name] })) }
@@ -499,7 +515,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
     try {
       onProject(await api.saveState(project.id, spec.id, params, panel))
       setSaved(await api.savedState(project.id, spec.id, panel))
-      setToast({ text: 'Сохранено в проекте; параметры будут открываться по умолчанию.', undo: false })
+      setToast({ text: research ? 'Вариант ГДИ принят и записан в проект.'
+        : 'Сохранено в проекте; параметры будут открываться по умолчанию.', undo: false })
     } catch (e) { setToast({ text: (e as Error).message, undo: false }) }
   }
   const reset = () => { changeParams(withSettings(spec, defaults(spec), project)); setResets(n => n + 1) }
@@ -550,12 +567,13 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
               if (item) changeParams(withSettings(spec, { ...defaults(spec), ...item.params }, project))
             }}>
               <option value="">открыть…</option>
-              {saved.history.map((h, i) => <option key={i} value={i}>{formatDate(h.date)}</option>)}
+              {saved.history.map((h, i) => <option key={i} value={i}>{formatDate(h.date)}{research && h.params.research ? ' · ' + String(h.params.research).split(' [')[0] : ''}</option>)}
             </select>
           </label>
         )}
+        {research && <button type="button" className="quiet" onClick={() => openSecondWindow(spec.id)}>В отдельное окно</button>}
         <UndoButtons undo={pageUndo} />
-        {result && spec.save_label && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
+        {result && spec.save_label && (!research || (params.view === 'gdi' && status.kind === 'done' && result.charts.length > 0)) && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
         {result && result.tables.length > 0 && (
           <button type="button" className="quiet" onClick={() => api.exportTables(spec.id, project.id, params).catch(e => setToast({ text: (e as Error).message, undo: false }))}>
             Все таблицы XLSX
@@ -632,7 +650,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                     onCopy={() => api.chartPng(spec.id, project.id, params, c.id)}
                     onDownload={(format, dpi) => api.exportChart(spec.id, project.id, params, c.id, format, dpi)} />
                 ) : (
-                  <LazyMount key={c.id}><ChartView chart={c} module={spec.id} excludeMode={excludeMode} onExclude={excludePoint} onConfirm={confirmPoint} onNote={text => setToast({ text, undo: false })}
+                  <LazyMount key={c.id}><ChartView selectedPoint={research ? researchPoint : undefined}
+                    onPointSelect={research ? setResearchPoint : undefined} chart={c} module={spec.id} excludeMode={excludeMode} onExclude={excludePoint} onConfirm={confirmPoint} onNote={text => setToast({ text, undo: false })}
                     mapLink={mapLink}
                     onOpenWell={spec.id === 'pressure' && params ? (well, date) => changeParams({
                       ...params, view: 'dynamics', wells: [well], groups: [], scope_groups: [], scope_wells: [], focus: `${well}|${date}` }) : undefined}
@@ -657,6 +676,11 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
           )}
           <TableDock tables={result.tables} scope={spec.id} render={t => (
             <TableView key={t.id} table={t} mapLink={mapLink} docked
+              selectedRowId={research && t.id === 'points' ? researchPoint : undefined}
+              rowHint={research ? 'Выбрать исследование или режим' : undefined}
+              onRow={research && t.id === 'research-register'
+                ? i => changeParams({ ...params, research: t.rows[0][i] })
+                : research && t.id === 'points' ? i => setResearchPoint(t.action?.ids?.[i] ?? null) : undefined}
               onDownload={format => api.exportTables(spec.id, project.id, params, t.id, format)}
               onLoad={t.deferred ? () => api.table(spec.id, project.id, params, t.id) : undefined}
               onApply={t.action?.kind === 'exclude' && t.action.dataset ? applyTable(t.action.dataset) : undefined}

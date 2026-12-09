@@ -82,6 +82,8 @@ interface Props {
   onConfirm?: (dataset: string, id: string) => void
   /** Короткое пояснение инженеру (например, почему расчётную точку нельзя исключить щелчком). */
   onNote?: (text: string) => void
+  onPointSelect?: (id: string) => void
+  selectedPoint?: string | null
   /** Кроссплот давлений: щелчок по кнопке в закреплённой подсказке открывает динамику скважины. */
   onOpenWell?: (well: string, date: string) => void
   /** Адрес на Карты ГСП для скважины из подсказки; null — скважины нет в проекте, кнопки нет. */
@@ -314,7 +316,7 @@ export const hasNavigator = (chart: Chart) => xSpan(chart) > (chart.x.scale === 
 /** Холст рисуется минимум в двойном разрешении: на обычных мониторах (масштаб 100%) линии и подписи иначе выходят «мыльными». */
 function pixelRatio() { return Math.max(2, window.devicePixelRatio || 1) }
 
-function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: boolean, mode: HoverMode, pin: AxisPin | null, base: Chart, manual: Manual, steps: Steps, compact = false): echarts.EChartsCoreOption {
+function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: boolean, mode: HoverMode, pin: AxisPin | null, base: Chart, manual: Manual, steps: Steps, compact = false, selectedPoint?: string | null): echarts.EChartsCoreOption {
   const color = colorOf(chart)
   const tips = new Map<string, string[]>()
   for (const s of chart.series) {
@@ -622,7 +624,11 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       } : undefined
       // hideOverlap: соседние подписи не налезают друг на друга — скрытая подпись видна в подсказке точки
       const labels = caption ?? (L.valueLabels && !big ? dataLabel('top', null) : undefined)
-      return { ...common, type: 'scatter', z: hollow ? 4 : 3, symbol: L.marker === false ? 'none' : markerSymbol(L.shape, SYMBOL[s.symbol]), symbolSize: L.size ?? (big ? 5 : hollow ? 10 : 9),
+      const focused = selectedPoint && rows.findIndex(row => row[2] === selectedPoint)
+      const marked = typeof focused === 'number' && focused >= 0
+      return { ...common, ...(marked ? { data: rows.map((row, i) => i === focused
+          ? { value: row, symbolSize: (L.size ?? 9) + 7, itemStyle: { borderColor: tk.ink, borderWidth: 2 } } : row) } : {}),
+        type: 'scatter', z: hollow ? 4 : 3, symbol: L.marker === false ? 'none' : markerSymbol(L.shape, SYMBOL[s.symbol]), symbolSize: L.size ?? (big ? 5 : hollow ? 10 : 9),
         large: big, largeThreshold: LARGE, progressive: 0, ...(labels ? { label: labels, labelLayout: { hideOverlap: true } } : {}),
         itemStyle: {
           ...(hollow
@@ -789,7 +795,7 @@ function suspectClick(st: { pending: null | { id: string; dataset: string; timer
   st.pending = { id, dataset, timer }
 }
 
-export function ChartView({ chart: given, module, format, compact, excludeMode, onExclude, onConfirm, onNote, onOpenWell, mapLink, onDownload, onCopy, fetchWindow }: Props) {
+export function ChartView({ chart: given, module, format, compact, excludeMode, onExclude, onConfirm, onNote, onOpenWell, mapLink, onDownload, onCopy, fetchWindow, onPointSelect, selectedPoint }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const overlay = useRef<HTMLCanvasElement>(null)
   const tip = useRef<HTMLDivElement>(null)
@@ -832,7 +838,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
     chart: given, base: given, fetchWindow, patch: null as Patch | null, pin: null as AxisPin | null, ensure: (() => {}) as () => void,
     edges: (() => null) as () => [number, number] | null,
     applyZoom: (() => {}) as () => void,
-    excludeMode, onExclude, onConfirm, onNote, pickPoint: (_s: Series, _i: number) => {}, pending: null as null | { id: string; dataset: string; timer: number }, onOpenWell: onOpenWell as Props['onOpenWell'], mapLink, tracks: [] as Track[], selected: {} as Record<string, boolean>,
+    excludeMode, onExclude, onConfirm, onNote, onPointSelect, pickPoint: (_s: Series, _i: number) => {}, pending: null as null | { id: string; dataset: string; timer: number }, onOpenWell: onOpenWell as Props['onOpenWell'], mapLink, tracks: [] as Track[], selected: {} as Record<string, boolean>,
     current: null as Hover | null, focused: -1, mouse: null as [number, number] | null, down: null as [number, number] | null,
     mode: 'smooth' as HoverMode, map: { x: (v: number) => v, y: Y_NAMES.map(() => (v: number) => v) as ((v: number) => number)[] }, frame: 0, tokens: null as ChartTokens | null, spans: { x: 1, y: 1, y2: 1, y3: 1, y4: 1, y5: 1 }, blur: true, draw: (() => {}) as () => void,
     id: nextSyncId(), sync: syncKey(chart), events: [] as Plotted[], hiddenEvents: new Set<string>(), pins: [] as Pin[],
@@ -994,6 +1000,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
   state.current.pickPoint = pickPoint
   state.current.onConfirm = onConfirm
   state.current.onNote = onNote
+  state.current.onPointSelect = onPointSelect
   state.current.onOpenWell = onOpenWell
   state.current.mapLink = mapLink
   state.current.base = given
@@ -1432,6 +1439,8 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
         else if (id) st.onExclude(p.track.series.dataset!, id)
       } else if (action === 'not-excludable') {
         st.onNote?.('Эта точка расчётная (например, среднее по скважинам): исключать можно только замеры отдельных скважин и сами замеры в таблице «Ручной фильтр точек».')
+      } else if (action === 'pin' && p && st.onPointSelect && p.track.series.ids?.[p.track.src[p.k]]) {
+        st.onPointSelect(p.track.series.ids[p.track.src[p.k]])
       } else if (action === 'pin' && h) {
         // щелчок закрепляет подсказку там, где она сейчас: у точки, у выделенной кривой или у курсора
         if (p) addPin(p.x, p.y, p.track.axis)
@@ -1726,7 +1735,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
     st.focused = -1
     const view = (st.patch && st.patch.base === given) || st.lastChart === chart ? st.edges() : null      // масштаб сохраняется при подмене точек окна и смене границ осей
     st.lastChart = chart
-    instance.current?.setOption(toOption(chart, excludeMode, st.tokens, st.tracks.length > 0, mode, st.patch ? st.pin : null, given, st.ranges, st.steps, !!compact), { notMerge: true })
+    instance.current?.setOption(toOption(chart, excludeMode, st.tokens, st.tracks.length > 0, mode, st.patch ? st.pin : null, given, st.ranges, st.steps, !!compact, selectedPoint), { notMerge: true })
     if (view) instance.current?.dispatchAction({ type: 'dataZoom', dataZoomIndex: 0, startValue: view[0], endValue: view[1] })
     st.applyZoom()
     st.selected = {}
@@ -1736,7 +1745,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
     const later = window.setTimeout(st.ensure, 0)
     return () => window.clearTimeout(later)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chart, excludeMode, mode, theme, ranges, steps, smooth, compact, tipsEnabled])
+  }, [chart, excludeMode, mode, theme, ranges, steps, smooth, compact, tipsEnabled, selectedPoint])
 
   // новый расчёт (другие параметры, исключение точки) — подгруженное окно относится к прежнему графику
   useEffect(() => { state.current.patch = null; state.current.pin = null; setPatch(null) }, [given])
