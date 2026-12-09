@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import import_checklist, render
+from . import import_checklist, render, research_import
 from .api import Failure, error
 from .contract import MissingData, ParamError
 from .imports import Imports
@@ -115,6 +115,9 @@ def routes(projects) -> list[Route]:
 
     pid = lambda request: request.path_params['pid']   # noqa: E731
     return [
+        Route('/api/projects/{pid}/import/research-file',
+              _wrap(lambda r, b: research_import.import_file(projects, pid(r), r.query_params, b), raw_body=True),
+              methods=['POST']),
         Route('/api/import/files', _wrap(upload, raw_body=True), methods=['POST']),
         Route('/api/import/files/{token}', _wrap(file_bytes)),
         Route('/api/import/files/{token}/plan.xlsx', _wrap(plan_xlsx)),

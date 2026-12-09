@@ -19,6 +19,7 @@ import { ParamBar } from './ParamBar'
 import { WellFilter } from './WellFilter'
 import type { WellFilter as WellFilterValue } from './api_wells'
 import { PassportPage } from './PassportPage'
+import { ResearchImport } from './ResearchImport'
 import { FundPage } from './FundPage'
 import { TableView } from './TableView'
 import { TableDock } from './TableDock'
@@ -431,9 +432,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
 
   const changeParams = async (next: Params) => {
     if (research && params) {
-      if (next.view !== params.view && next.well === params.well) next = { ...next, well: '', research: '', gis_seasons: [] }
+      const traceViews = ['trace', 'buildup', 'pressure_trace']
+      const sameTrace = traceViews.includes(String(next.view)) && traceViews.includes(String(params.view))
+      if (next.view !== params.view && next.well === params.well && !sameTrace)
+        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [] }
       else if (next.well !== params.well && next.research === params.research && next.view === params.view)
-        next = { ...next, research: '', gis_seasons: [] }
+        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
     }
     for (const p of spec.params) {
@@ -542,6 +546,13 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       </div>
 
       <ChartKinds spec={spec} values={params} onChange={changeParams} />
+      {research && ['las', 'trace', 'buildup', 'pressure_trace'].includes(String(params.view)) &&
+        <ResearchImport key={String(params.view) + ':' + String(params.well)} project={project.id}
+          view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record) => {
+            onProject(updated)
+            setParams({ ...params, well, record: record || '', las_curves: [] })
+          }} />}
+
 
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}
       {builder
