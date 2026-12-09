@@ -8,6 +8,7 @@ import pandas as pd
 from scipy.optimize import brentq
 
 from ..contract import Axis, Chart, Column, Note, Series, Table
+from ._research_rate_history import parse_rate_history, radial_skin, superposition_coordinate
 
 
 class PseudoPressure:
@@ -70,11 +71,24 @@ def radial_kh(slope, q_thousand, temperature_c):
 
 
 def horner(result, part, gaps, elapsed, record, params):
-    quality = str(part.location.iloc[0]) == 'downhole' and params['horner_confirm']
-    if not quality or params['flow_hours'] <= 0:
-        result.notes.append(Note('Для Хорнера нужны забойные замеры, длительность предшествующего постоянного дебита '
-                                 'и подтверждение радиального режима на расчётном участке.', level='warning'))
+    variable = params['horner_method'] == 'variable'
+    method = 'Суперпозиция дебитов' if variable else 'Хорнер'
+    if str(part.location.iloc[0]) != 'downhole' or not params['horner_confirm']:
+        result.notes.append(Note('Для радиального анализа нужны забойные замеры и подтверждение радиального режима.',
+                                 level='warning'))
         return
+    history = None
+    if variable:
+        try:
+            history = parse_rate_history(params['horner_rate_history'])
+        except ValueError as exc:
+            result.notes.append(Note(str(exc), level='warning'))
+            return
+    elif params['flow_hours'] <= 0:
+        result.notes.append(Note('Укажите длительность предшествующего постоянного дебита.', level='warning'))
+        return
+    duration = history[0][0] / 3600 if history else params['flow_hours']
+    q_ref = history[-1][1] if history else params['horner_q']
     if str(part.reference.iloc[0]) != 'absolute' and params['atmosphere'] <= 0:
         result.notes.append(Note('Для избыточных давлений задайте атмосферное давление.', level='warning'))
         return
@@ -92,13 +106,22 @@ def horner(result, part, gaps, elapsed, record, params):
     snapshot = part.loc[elapsed.gt(0)].assign(elapsed=elapsed)
     snapshot['absolute'] = snapshot.pressure_bar if absolute else snapshot.pressure_bar + params['atmosphere']
     snapshot['pseudo'] = pseudo(snapshot['absolute'])
-    snapshot['horner'] = np.log1p(params['flow_hours'] * 3600 / snapshot.elapsed) / np.log(10)
-    result.tables.append(Table('horner-pvt', 'Исходная PVT для Хорнера', pd.DataFrame(pseudo.table, columns=['p', 'mu', 'z']), [
+    if history:
+        snapshot['horner'] = superposition_coordinate(snapshot.elapsed, history)
+        result.tables.append(Table('horner-rate-history', 'Ступени отбора до остановки', pd.DataFrame(
+            history, columns=['age', 'q']), [
+                Column('age', 'До остановки', 'с', kind='number'),
+                Column('q', 'Q после переключения', 'тыс. м³/сут', kind='number')], collapsed=True))
+    else:
+        snapshot['horner'] = np.log1p(duration * 3600 / snapshot.elapsed) / np.log(10)
+    result.tables.append(Table('horner-pvt', 'Исходная таблица PVT', pd.DataFrame(pseudo.table, columns=['p', 'mu', 'z']), [
         Column('p', 'Давление абс.', 'бар', kind='number'), Column('mu', 'Вязкость', 'мПа·с', kind='number'),
         Column('z', 'Z', kind='number')], collapsed=True))
     chosen = snapshot[snapshot.elapsed.between(lo, hi)]
     column = Axis('Псевдодавление', 'бар²/(мПа·с)')
-    chart = Chart(f'horner-{record}', 'КВД по Хорнеру', Axis('log₁₀[(tработы + Δt)/Δt]'), column)
+    axis = Axis('Σ(ΔQ/Qпосл)·log₁₀(1 + tᵢ/Δt)' if variable else 'log₁₀[(tработы + Δt)/Δt]')
+    prefix = 'superposition' if variable else 'horner'
+    chart = Chart(f'{prefix}-{record}', f'КВД · {method}', axis, column)
     chart.series.append(Series('Замеры в диапазоне PVT', snapshot.horner, snapshot.pseudo, 'points', color='#2563eb'))
     result.charts.append(chart)
     covered = snapshot.pseudo.notna()
@@ -108,45 +131,84 @@ def horner(result, part, gaps, elapsed, record, params):
         result.notes.append(Note('Нужны хотя бы три замера в выбранном непрерывном интервале, целиком внутри PVT.', level='warning'))
         return
     x, y = chosen.horner.to_numpy(), chosen.pseudo.to_numpy()
-    if np.ptp(x) < 1e-8 or np.ptp(y) == 0:
+    if not np.isfinite(x).all() or np.ptp(x) < 1e-8 or np.ptp(y) == 0:
         result.notes.append(Note('Выбранный участок не даёт устойчивого подбора.', level='warning'))
         return
     slope, intercept = np.polyfit(x, y, 1)
-    if slope >= 0:
+    if not np.isfinite([slope, intercept]).all() or slope >= 0:
         result.notes.append(Note('Наклон на выбранном участке несовместим с восстановлением давления после отбора.', level='warning'))
         return
     fit = slope * x + intercept
     r_squared = float(1 - np.sum((y - fit)**2) / np.sum((y - y.mean())**2))
     extrapolated = pseudo.inverse(intercept)
     chart.series.append(Series('Выбранный участок', x, y, 'points', color='#d97706', symbol='diamond'))
-    chart.series.append(Series('Линия подбора', [float(x.min()), float(x.max())],
-                               [float(fit[-1]), float(fit[0])], 'line', color='#d97706'))
-    chart.series.append(Series('Экстраполяция', [0., float(x.min())], [float(intercept), float(fit[-1])],
+    first, last = int(np.argmin(x)), int(np.argmax(x))
+    chart.series.append(Series('Линия подбора', [float(x[first]), float(x[last])],
+                               [float(fit[first]), float(fit[last])], 'line', color='#d97706'))
+    chart.series.append(Series('Экстраполяция', [0., float(x[first])], [float(intercept), float(fit[first])],
                                'line', color='#a16207', dash='dash'))
-    result.tables.append(Table('horner-fit', 'Подбор Хорнера по псевдодавлению', pd.DataFrame([{
+    result.tables.append(Table('horner-fit', f'{method} по псевдодавлению', pd.DataFrame([{
         'count': len(chosen), 'start': chosen.date.iloc[0], 'end': chosen.date.iloc[-1],
-        'flow_hours': params['flow_hours'], 'slope': slope, 'intercept': intercept, 'r2': r_squared,
+        'flow_hours': duration, 'slope': slope, 'intercept': intercept, 'r2': r_squared,
         'extrapolated': extrapolated
     }]), [Column('count', 'Замеров', kind='number'), Column('start', 'Первый замер UTC', kind='date'),
-         Column('end', 'Последний замер UTC', kind='date'), Column('flow_hours', 'До остановки при постоянном Q', 'ч', kind='number'),
+         Column('end', 'Последний замер UTC', kind='date'), Column('flow_hours', 'От начала отбора до остановки', 'ч', kind='number'),
          Column('slope', 'Наклон', 'бар²/(мПа·с)', kind='number'),
-         Column('intercept', 'Пересечение при H = 1', 'бар²/(мПа·с)', kind='number'),
+         Column('intercept', 'Пересечение при X = 0', 'бар²/(мПа·с)', kind='number'),
          Column('r2', 'R²', kind='number'), Column('extrapolated', 'Экстраполяция давления, абс.', 'бар', kind='number')],
-        note='Экстраполяция зависит от выбранного интервала и допущения о постоянном предшествующем дебите. '
+        note='Экстраполяция зависит от выбранного интервала и заданной истории отбора. '
              'Высокий R² сам по себе не подтверждает радиальный режим.'))
-    if params['horner_q'] > 0 and params['horner_temperature'] is not None:
+    diagnostics = chosen.assign(fit=fit, residual=y-fit)
+    result.tables.append(Table('horner-points', 'Точки радиального подбора', diagnostics, [
+        Column('date', 'Время UTC', kind='date'), Column('elapsed', 'После остановки', 'с', kind='number'),
+        Column('absolute', 'Замеренное давление, абс.', 'бар', kind='number'),
+        Column('horner', 'Координата X', kind='number'),
+        Column('pseudo', 'Псевдодавление', 'бар²/(мПа·с)', kind='number'),
+        Column('fit', 'По линии подбора', 'бар²/(мПа·с)', kind='number'),
+        Column('residual', 'Замер минус подбор', 'бар²/(мПа·с)', kind='number')], collapsed=True))
+    if q_ref > 0 and params['horner_temperature'] is not None:
         temp = params['horner_temperature']
-        kh = radial_kh(slope, params['horner_q'], temp)
+        kh = radial_kh(slope, q_ref, temp)
         h = params['horner_thickness']
         result.tables.append(Table('horner-rock', 'Параметры радиального участка', pd.DataFrame([{
-            'q': params['horner_q'], 'temperature': temp, 'h': h or None, 'kh': kh, 'k': kh / h if h > 0 else None,
+            'q': q_ref, 'temperature': temp, 'h': h or None, 'kh': kh, 'k': kh / h if h > 0 else None,
         }]), [Column('q', 'Q перед остановкой', 'тыс. м³/сут', kind='number'),
               Column('temperature', 'Температура пласта', '°C', kind='number'),
               Column('h', 'Эффективная толщина', 'м', kind='number'), Column('kh', 'Оценка kh', 'мД·м', 3, 'number'),
               Column('k', 'Оценка проницаемости', 'мД', 3, 'number')],
             note='Оценка по наклону псевдодавления в модели радиального притока. '
                  'Q приведён к 20 °C, 1,01325 бар и Z=1. Проницаемость k = kh/h доступна при заданной толщине.'))
+        if not variable and params['skin_enabled']:
+            add_skin(result, params, pseudo, extrapolated, slope, kh / h if h > 0 else None)
     else:
-        result.notes.append(Note('Для оценки kh введите постоянный расход перед остановкой и температуру пласта.'))
+        result.notes.append(Note('Для оценки kh нужны расход перед остановкой и температура пласта.'))
     if extrapolated is None:
         result.notes.append(Note('Экстраполяция вышла за пределы PVT. Давление не определено.', level='warning'))
+
+
+def add_skin(result, params, pseudo, extrapolated, slope, k):
+    pwf, porosity, ct, radius = (params[key] for key in ('skin_pwf', 'skin_porosity', 'skin_ct', 'skin_radius'))
+    if not params['skin_confirm'] or k is None or min(pwf, porosity, ct, radius) <= 0:
+        result.notes.append(Note('Для оценки скина нужны подтверждённый радиальный приток до остановки, измеренное Рзаб, '
+                                 'эффективная толщина, пористость, общая сжимаемость и радиус скважины.'))
+        return
+    if extrapolated is None or pwf >= extrapolated or not np.isfinite(pseudo(pwf)):
+        result.notes.append(Note('Для скина предостановочное Рзаб должно быть ниже экстраполяции КВД, оба давления в диапазоне PVT.',
+                                 level='warning'))
+        return
+    viscosity = float(np.interp(extrapolated, pseudo.pressure, pseudo.table[:, 1]))
+    drop = float(pseudo(extrapolated) - pseudo(pwf))
+    try:
+        skin = radial_skin(drop, slope, params['flow_hours'] * 3600, k, porosity, viscosity, ct, radius)
+    except ValueError as exc:
+        result.notes.append(Note(str(exc), level='warning'))
+        return
+    result.tables.append(Table('horner-skin', 'Оценка кажущегося скина', pd.DataFrame([{
+        'skin': skin, 'pwf': pwf, 'pi': extrapolated, 'porosity': porosity, 'ct': ct, 'radius': radius, 'mu': viscosity,
+    }]), [Column('skin', 'Кажущийся скин', decimals=3, kind='number'),
+          Column('pwf', 'Рзаб перед остановкой, абс.', 'бар', kind='number'),
+          Column('pi', 'Экстраполяция КВД, абс.', 'бар', kind='number'),
+          Column('porosity', 'Пористость', kind='number'), Column('ct', 'Сжимаемость', 'бар⁻¹', kind='number'),
+          Column('radius', 'Радиус', 'м', kind='number'), Column('mu', 'Вязкость при экстраполяции', 'мПа·с', kind='number')],
+        note='Бесконечно действующая радиальная модель при постоянном дебите и постоянной пьезопроводности. '
+             'Оценка включает дополнительные потери при этом дебите, в том числе возможную нелинейную фильтрацию.'))
