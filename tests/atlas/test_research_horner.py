@@ -31,7 +31,8 @@ def test_horner_fits_downhole_record_and_refuses_other_locations(tmp_path):
             assert link.status_code == 200, link.text
             req = {'project': pid, 'params': dict(view='buildup', well='17', shut_in=origin,
                 use_horner=True, horner_confirm=True, flow_hours=4, horner_from_s=200, horner_to_s=1200,
-                horner_pvt='50;0,02;1\n90;0,02;1', record=link.json()['record'])}
+                horner_pvt='50;0,02;1\n90;0,02;1', horner_q=100, horner_temperature=20,
+                horner_thickness=10, record=link.json()['record'])}
             response = client.post('/api/modules/research/run', json=req)
             assert response.status_code == 200, response.text
             result = response.json()
@@ -40,5 +41,9 @@ def test_horner_fits_downhole_record_and_refuses_other_locations(tmp_path):
                 assert table is not None
                 assert np.isclose(table['rows'][-1][0], 80)
                 assert np.isclose(table['rows'][-2][0], 1)
+                rock = next(t for t in result['tables'] if t['id'] == 'horner-rock')
+                kh, k = (row[0] for row in rock['rows'][-2:])
+                assert 217 < kh < 219
+                assert np.isclose(k, kh / 10)
             else:
                 assert table is None and any('забойные замеры' in n['text'] for n in result['notes'])

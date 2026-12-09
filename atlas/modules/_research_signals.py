@@ -12,6 +12,8 @@ from ..research_import import record_label
 from ._research_horner import horner
 from ._research_pressure import dry_gas_density_factor, profile
 
+from ._research_regimes import add_regimes
+
 TRACE_LOCATIONS = {'annulus': 'затрубье', 'tubing': 'НКТ', 'downhole': 'забой', 'flowline': 'шлейф'}
 
 
@@ -46,10 +48,35 @@ def las(data, params):
     frame = found.get(params['record'] or next(iter(found), ''))
     if frame is None:
         return Result(notes=[Note('Выберите запись LAS. Файл можно добавить в разделе исходных записей.')])
-    charts = []
-    top, bottom = float(frame.depth_m.min()), float(frame.depth_m.max())
+    comparisons = params['las_passes']
+    result = Result(notes=[Note('Глубина LAS приведена к метрам. Тип отсчёта берётся из паспорта замера.')])
+    other = []
+    if comparisons and not params['las_same_datum']:
+        result.notes.append(Note('Для совмещения подтвердите одинаковый отсчёт глубины и её тип.', level='warning'))
+    elif comparisons:
+        for label in dict.fromkeys(comparisons):
+            candidate = found.get(label)
+            if candidate is not None and candidate.record.iloc[0] != frame.record.iloc[0] and candidate.well.iloc[0] == frame.well.iloc[0]:
+                other.append(candidate)
+        if len(other) > 5:
+            result.notes.append(Note('На одном планшете показаны первые пять дополнительных проходов.', level='warning'))
+            other = other[:5]
+    top = min(float(p.depth_m.min()) for p in (frame, *other))
+    bottom = max(float(p.depth_m.max()) for p in (frame, *other))
+    try:
+        top = float(params['las_from'].replace(',', '.')) if params['las_from'].strip() else top
+        bottom = float(params['las_to'].replace(',', '.')) if params['las_to'].strip() else bottom
+        if not math.isfinite(top + bottom) or top > bottom:
+            raise ValueError
+    except ValueError:
+        result.notes.append(Note('Укажите числовые границы глубины: нижняя должна быть глубже верхней.', level='warning'))
+        return result
     requested = set(params['las_curves'])
-    for curve, part in frame.groupby('curve', sort=False):
+    compare_tracks = [las_channels(p) for p in other]
+    audit = []
+    colors = ('#007c89', '#a34009', '#3859b7', '#891779', '#3e751a', '#8e5a02')
+    for key, part in las_channels(frame).items():
+        curve = str(part.curve.iloc[0])
         if requested and curve not in requested:
             continue
         if not part.value.notna().any():
@@ -58,13 +85,38 @@ def las(data, params):
         chart = Chart(f'las-{part.record.iloc[0]}-{curve_no}', mnemonic,
                       Axis(mnemonic, str(part.unit.iloc[0])), Axis('Глубина LAS', 'м', inverse=True,
                            minimum=top if top < bottom else None, maximum=bottom if top < bottom else None))
-        chart.series.append(Series(mnemonic, part.value.to_numpy(float), part.depth_m.to_numpy(float),
-                                   'line', color='#007c89'))
-        charts.append(chart)
-    return Result(charts=charts, tables=[Table('las-values', 'Значения кривых LAS', frame, [
-        Column('sample', 'Строка замера', kind='number'), Column('depth_m', 'Глубина LAS', 'м', kind='number'),
-        Column('curve', 'Кривая'), Column('unit', 'Единица из LAS'), Column('value', 'Значение', kind='number')],
-        collapsed=True)], notes=[Note('Координата глубины взята из LAS и приведена к метрам. Тип отсчёта подтверждается по паспорту записи.')])
+        for index, (source, channel) in enumerate([(frame, part), *zip(other, (tracks.get(key) for tracks in compare_tracks))]):
+            if channel is None or not channel.value.notna().any():
+                audit.append(dict(curve=mnemonic, file=source.file.iloc[0], unit=key[1], status='Нет сопоставимой кривой'))
+                continue
+            label = str(source.file.iloc[0])
+            if any(str(p.file.iloc[0]) == label and p.record.iloc[0] != source.record.iloc[0] for p in (frame, *other)):
+                label += ' · ' + str(source.record.iloc[0])[:6]
+            # Не сортируем измерения: исходный порядок прохода и пропуски остаются видимыми.
+            chart.series.append(Series(label if other else mnemonic, channel.value.to_numpy(float),
+                                       channel.depth_m.to_numpy(float), 'line', color=colors[index]))
+            audit.append(dict(curve=mnemonic, file=label, unit=key[1], status='Базовый проход' if index == 0 else 'Совмещён'))
+        result.charts.append(chart)
+    result.tables.append(Table('las-values', 'Значения кривых LAS', pd.concat([frame, *other], ignore_index=True), [
+        Column('file', 'Файл'), Column('sample', 'Строка замера', kind='number'),
+        Column('depth_m', 'Глубина LAS', 'м', kind='number'),
+        Column('curve', 'Кривая'), Column('unit', 'Единица из LAS'), Column('value', 'Значение', kind='number')], collapsed=True))
+    if other and audit:
+        result.tables.append(Table('las-comparison', 'Совмещение проходов', pd.DataFrame(audit), [
+            Column('curve', 'Мнемоника'), Column('file', 'Файл'), Column('unit', 'Единица'), Column('status', 'Состояние')]))
+    return result
+
+
+def las_channels(frame):
+    """Мнемоника, единица и порядковый номер повтора — ключ сопоставления."""
+    counts = {}
+    out = {}
+    for header, part in frame.groupby('curve', sort=False):
+        mnemonic = header.split(': ', 1)[1].strip().upper()
+        name = (mnemonic, str(part.unit.iloc[0]).strip().upper())
+        counts[name] = counts.get(name, 0) + 1
+        out[(*name, counts[name])] = part
+    return out
 
 
 def temporal(data, params):
@@ -131,7 +183,10 @@ def temporal(data, params):
                                    color='#c0392b', tooltip='Проверьте прибор и фазу исследования'))
     result.charts.append(chart)
     if params['view'] == 'trace':
-        regime_events(result, chart, clean, gaps)
+        if params['regime_mode'] == 'file':
+            regime_events(result, chart, clean, gaps)
+        else:
+            add_regimes(result, chart, clean, gaps, params)
         for column in extra_columns:
             if column.key not in prepared:
                 continue

@@ -105,6 +105,28 @@ class ResearchModule(Module):
                   show_if={'view': SIGNAL_VIEWS}, empty='Первая доступная запись'),
             Param('las_curves', 'Кривые', 'multi', [], dynamic=True, depends=('view', 'well', 'record'),
                   show_if={'view': 'las'}),
+            Param('las_passes', 'Дополнительные проходы той же скважины', 'multi', [], dynamic=True,
+                  depends=('view', 'well', 'record'), section='Совмещение LAS', show_if={'view': 'las'}, empty='без совмещения'),
+            Param('las_same_datum', 'Тип и начало отсчёта глубин совпадают', 'boolean', False,
+                  section='Совмещение LAS', show_if={'view': 'las'}),
+            Param('las_from', 'Глубина от, м', 'text', '', section='Совмещение LAS', show_if={'view': 'las'}),
+            Param('las_to', 'Глубина до, м', 'text', '', section='Совмещение LAS', show_if={'view': 'las'}),
+            Param('regime_mode', 'Разметка режимов', 'choice', 'file', section='Разметка', show_if={'view': 'trace'},
+                  options=(Option('file', 'Метки из файла'), Option('auto', 'Предложить границы'),
+                           Option('manual', 'Задать интервалы вручную'))),
+            Param('regime_windows', 'Интервалы UTC', 'text', '', section='Разметка',
+                  show_if={'view': 'trace', 'regime_mode': 'manual'},
+                  help='На каждой строке: название; начало UTC; конец UTC. Формат времени: ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
+            Param('regime_pressure_delta', 'Минимальный скачок P', 'number', .5, minimum=.001, maximum=100,
+                  unit='бар', section='Разметка', show_if={'view': 'trace', 'regime_mode': 'auto'}),
+            Param('regime_min_minutes', 'Минимальная длительность режима', 'number', 5, minimum=.01, maximum=1440,
+                  unit='мин', section='Разметка', show_if={'view': 'trace', 'regime_mode': 'auto'}),
+            Param('regime_tail_min', 'Интервал в конце режима', 'number', 5, minimum=.01, maximum=1440,
+                  unit='мин', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
+            Param('regime_max_slope', 'Допустимый модуль тренда', 'number', .1, minimum=0, maximum=100,
+                  unit='бар/ч', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
+            Param('regime_max_range', 'Допустимый размах давления', 'number', .2, minimum=0, maximum=100,
+                  unit='бар', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
             Param('shut_in', 'Остановка (UTC)', 'text', '', show_if={'view': 'buildup'},
                   help='Введите дату и время по журналу в формате ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
             Param('shut_end', 'До (UTC)', 'text', '', show_if={'view': 'buildup'},
@@ -120,6 +142,13 @@ class ResearchModule(Module):
             Param('horner_pvt', 'PVT: P абс., μ, Z', 'text', '', section='Интерпретация КВД',
                   help='Одна строка на давление: бар; мПа·с; безразмерное Z. Вставляйте числа без шапки.',
                   show_if={'view': 'buildup', 'use_horner': True}),
+            Param('horner_q', 'Расход перед остановкой для kh', 'number', 0, minimum=0, maximum=10000,
+                  unit='тыс. м³/сут', section='Интерпретация КВД', show_if={'view': 'buildup', 'use_horner': True},
+                  help='Положительный дебит отбора при 20 °C, 1,01325 бар, Z=1. Ноль оставляет только подбор Хорнера.'),
+            Param('horner_temperature', 'Температура пласта для kh', 'number', None, minimum=-80, maximum=300,
+                  unit='°C', section='Интерпретация КВД', show_if={'view': 'buildup', 'use_horner': True}),
+            Param('horner_thickness', 'Известная эффективная толщина', 'number', 0, minimum=0, maximum=1000,
+                  unit='м', section='Интерпретация КВД', show_if={'view': 'buildup', 'use_horner': True}),
             Param('horner_confirm', 'Подтверждён радиальный участок после отбора', 'boolean', False,
                   section='Интерпретация КВД', show_if={'view': 'buildup', 'use_horner': True}),
             Param('pressure_method', 'Метод', 'choice', 'static', show_if={'view': 'pressure_trace'}, options=(
@@ -175,6 +204,11 @@ class ResearchModule(Module):
                 D.GIS_PACKS if view == 'gis' else D.GDI)
         if name == 'record':
             return ['', *(label for label, _ in signals.records(data, kind, params['well']))]
+        if name == 'las_passes':
+            found = dict(signals.records(data, kind, params['well']))
+            key = params['record'] or next(iter(found), '')
+            main = found.get(key)
+            return [other for other, frame in found.items() if other != key and frame.well.iloc[0] == main.well.iloc[0]] if main is not None else []
         if name == 'las_curves':
             found = dict(signals.records(data, kind, params['well']))
             frame = found.get(params['record'] or next(iter(found), ''))

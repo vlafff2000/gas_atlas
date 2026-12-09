@@ -435,9 +435,9 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       const traceViews = ['trace', 'buildup', 'pressure_trace']
       const sameTrace = traceViews.includes(String(next.view)) && traceViews.includes(String(params.view))
       if (next.view !== params.view && next.well === params.well && !sameTrace)
-        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [] }
+        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [], las_passes: [] }
       else if (next.well !== params.well && next.research === params.research && next.view === params.view)
-        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [] }
+        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
     }
     for (const p of spec.params) {
@@ -550,7 +550,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         <ResearchImport key={String(params.view) + ':' + String(params.well)} project={project.id}
           view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record) => {
             onProject(updated)
-            setParams({ ...params, well, record: record || '', las_curves: [] })
+            setParams({ ...params, well, record: record || '', las_curves: [], las_passes: [] })
           }} />}
 
 
@@ -582,6 +582,20 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
             </select>
           </label>
         )}
+        {research && params.view === 'trace' && params.regime_mode === 'auto' && status.kind === 'done' &&
+          result?.tables.some(t => t.id === 'trace-regime-analysis') && (
+          <button type="button" className="quiet" onClick={() => {
+            const found = result.tables.find(t => t.id === 'trace-regime-analysis')
+            if (!found) return
+            const [names, starts, ends] = found.rows
+            const lines = names.flatMap((name, i) => starts[i] === ends[i] ? [] : [`${name}; ${starts[i]}; ${ends[i]}`])
+            const manual = lines.join('\n')
+            if (manual.length > 5000) {
+              setToast({ text: 'Слишком много интервалов для переноса одним полем. Скопируйте нужные строки из таблицы.', undo: false })
+              return
+            }
+            changeParams({ ...params, regime_mode: 'manual', regime_windows: manual })
+          }}>Править предложенные границы</button>)}
         {research && <button type="button" className="quiet" onClick={() => openSecondWindow(spec.id)}>В отдельное окно</button>}
         <UndoButtons undo={pageUndo} />
         {result && spec.save_label && (!research || (params.view === 'gdi' && status.kind === 'done' && result.charts.length > 0)) && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
