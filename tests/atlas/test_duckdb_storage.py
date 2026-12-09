@@ -1,0 +1,84 @@
+from io import BytesIO
+from zipfile import ZipFile
+
+import pandas as pd
+import pytest
+from starlette.testclient import TestClient
+
+from atlas.api import create_app
+from atlas.domain import DatasetKind, REQUIRED_COLUMNS
+from atlas.engine.core import snapshot_tables as tables
+from atlas.engine.core.storage import Store
+from atlas.projects import Projects
+
+pytest.importorskip('duckdb')
+
+
+def test_roundtrip_all_writable_datasets_and_arrow_types(tmp_path):
+    store = Store(tmp_path)
+    pid = store.create('Копия', engine='duckdb')
+    writable = set(DatasetKind) - {DatasetKind.MODEL, DatasetKind.MODEL_OBJECT, DatasetKind.MODEL_CELLS}
+    data = {}
+    for kind in writable:
+        fields = {key: ['17', None] for key in REQUIRED_COLUMNS[kind]}
+        fields.update({'nullable': pd.array([4, None], dtype='Int64'), 'blank': [None, None],
+                       'group': pd.Categorical(['Группа', None]),
+                       'time': pd.date_range('2026', periods=2, freq='ns', tz='Europe/Moscow')})
+        if 'date' in fields:
+            fields['date'] = pd.date_range('2024', periods=2, freq='ns')
+        data[kind.value] = pd.DataFrame(fields)
+    revision = store.commit(pid, data)
+    snapshot = store.path(pid) / 'snapshots' / revision['snapshot']
+    assert [item.name for item in snapshot.iterdir()] == [tables.DUCK_FILE]
+    _, loaded = store.load(pid)
+    for name in data:
+        pd.testing.assert_frame_equal(data[name], loaded[name])
+    assert tables.read_frame(snapshot, 'gdi', ['well', 'date']).columns.tolist() == ['well', 'date']
+
+
+def test_duckdb_copy_import_rollback_archive_and_project_results(tmp_path):
+    projects = Projects(tmp_path)
+    store = projects.store
+    pid = projects.create_demo()
+    old_manifest, old_frames = store.load(pid)
+    (store.path(pid) / 'well_presets.json').write_text('{}', encoding='utf8')
+    source = tmp_path / 'Исходник.csv'
+    source.write_text('a;b\n1;2\n', encoding='utf8')
+    original = store.keep_original(pid, source)
+    with TestClient(create_app(projects)) as client:
+        copied = client.post(f'/api/projects/{pid}/copy', json={'engine': 'duckdb'})
+        assert copied.status_code == 201, copied.text
+        new = copied.json()['id']
+        assert copied.json()['storage_engine'] == 'duckdb'
+        assert (store.path(new) / 'well_presets.json').exists()
+        assert (store.path(new) / 'originals' / original['file']).read_bytes() == source.read_bytes()
+        new_manifest, new_frames = store.load(new)
+        for name in old_frames:
+            pd.testing.assert_frame_equal(old_frames[name], new_frames[name])
+        for module in ('production', 'gdi', 'response', 'research'):
+            result = []
+            for key in (pid, new):
+                response = client.post(f'/api/modules/{module}/run', json={'project': key, 'params': {}})
+                assert response.status_code == 200, response.text
+                result.append(response.json())
+            assert result[0]['charts'] == result[1]['charts']
+            assert result[0]['tables'] == result[1]['tables']
+        file = client.post(f'/api/projects/{new}/import/research-file',
+            content=b'elapsed_s;pressure\n0;42\n1;43\n', params={
+                'name': 'mtu.csv', 'well': '17', 'origin': '2025-01-01', 'unit': 'bar',
+                'location': 'annulus', 'reference': 'absolute'})
+        assert file.status_code == 200, file.text
+        assert 'gdi_trace' in store.load(new)[1]
+        assert old_manifest == store.manifest(pid)
+        old = store.rollback(new, new_manifest['snapshot'])
+        assert 'gdi_trace' not in old['tables']
+        archive = store.backup(new)
+        with ZipFile(BytesIO(archive)) as zipped:
+            assert 'data/gdi.parquet' in zipped.namelist()
+            assert not any(name.endswith('.duckdb') for name in zipped.namelist())
+        again = store.restore(archive)
+        assert store.manifest(again)['storage_engine'] == 'duckdb'
+        pd.testing.assert_frame_equal(store.load(again)[1]['gdi'], old_frames['gdi'])
+        legacy = store.restore(archive, engine='parquet')
+        assert store.manifest(legacy)['storage_engine'] == 'parquet'
+        pd.testing.assert_frame_equal(store.load(legacy)[1]['gdi'], old_frames['gdi'])

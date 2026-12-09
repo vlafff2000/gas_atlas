@@ -136,7 +136,8 @@ class Project:
     def raw(self,module):
         with self.lock:
             if module not in self._raw:
-                d=compact_strings(pd.read_parquet(self.path/(module+'.parquet')));self.disk_reads+=1
+                from .snapshot_tables import read_frame
+                d=compact_strings(read_frame(self.path, module));self.disk_reads+=1
                 self._raw[module]=exclusions.identify(d,module,copy=False)     # d is a fresh private read
                 self._memory[id(self._raw[module])]=memory_bytes(self._raw[module])
             return self._raw[module]
@@ -163,12 +164,8 @@ class Project:
 
     def estimate_peak_bytes(self):
         if self._estimated is None:
-            import pyarrow.parquet as pq
-            rows=0;encoded=0
-            for module in self.names:
-                metadata=pq.ParquetFile(self.path/(module+'.parquet')).metadata
-                rows+=metadata.num_rows
-                encoded+=sum(metadata.row_group(i).total_byte_size for i in range(metadata.num_row_groups))
+            from .snapshot_tables import profile
+            rows, encoded = profile(self.path, self.names)
             # Conservative estimate: Python strings/IDs, prepared views and indices.
             # It is an estimate, not a measurement of process RSS.
             self._estimated=rows*768+encoded*3
@@ -202,11 +199,14 @@ class Project:
         """Read only small metadata columns, without loading measurement modules."""
         with self.lock:
             if self._catalog is not None:return self._catalog
-            import pyarrow.parquet as pq
+            from .snapshot_tables import columns, read_frame
             entries={};mapping={};allw=set();merges={}
             for module in sorted(self.names,key=lambda m:m=='production'):      # группа из эксплуатации — главная: обрабатывается последней
-                path=self.path/(module+'.parquet');columns=pq.ParquetFile(path).schema.names
-                d=self._raw[module] if module in self._raw else pd.read_parquet(path,columns=[c for c in ('well','group','subgroup','date') if c in columns])
+                if module in self._raw:
+                    d = self._raw[module]
+                else:
+                    fields = columns(self.path, module)
+                    d = read_frame(self.path, module, [c for c in ('well','group','subgroup','date') if c in fields])
                 wells=d.well.drop_duplicates().tolist() if 'well' in d else []
                 allw.update(wells)
                 entries[module]={'rows':len(d),'wells':wells,'start':d.date.min() if 'date' in d else None,'end':d.date.max() if 'date' in d else None}

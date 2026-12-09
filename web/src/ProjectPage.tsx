@@ -112,6 +112,10 @@ function ProjectsPage({ project, projects, onProject, onOpen }: PageProps) {
     const created = await projectsApi.copy(project.id)
     onOpen(created.id)
   })
+  const copyInOtherFormat = () => act('storage-copy', async () => {
+    const next = project.storage_engine === 'duckdb' ? 'parquet' : 'duckdb'
+    onOpen((await projectsApi.copy(project.id, next)).id)
+  })
   const largeDemo = () => act('demo', async () => {
     onOpen((await api.createDemo(true)).id)
   })
@@ -177,6 +181,11 @@ function ProjectsPage({ project, projects, onProject, onOpen }: PageProps) {
           <button type="button" className="quiet" disabled={busy !== null} onClick={copy}>
             {busy === 'copy' ? 'Копирование проекта…' : 'Создать копию проекта с данными и настройками'}
           </button>
+          <button type="button" className="quiet" disabled={busy !== null} onClick={copyInOtherFormat}>
+            {busy === 'storage-copy' ? 'Копирование проекта…'
+              : project.storage_engine === 'duckdb' ? 'Создать копию в Parquet' : 'Создать копию в DuckDB'}
+          </button>
+          <span className="muted">Хранилище проекта: {project.storage_engine === 'duckdb' ? 'DuckDB' : 'Parquet'}</span>
         </div>
       </section>
 

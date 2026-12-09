@@ -41,3 +41,5 @@ pycparser==2.23; sys_platform == "win32"
 pythonnet==3.0.5; sys_platform == "win32"
 pywebview==6.2.1; sys_platform == "win32"
 pywin32==312; sys_platform == "win32"
+# Last DuckDB series with cp313 wheels compatible with glibc 2.17 / manylinux2014.
+duckdb==1.2.2
