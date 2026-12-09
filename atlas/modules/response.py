@@ -361,6 +361,19 @@ def object_point_table(raw: pd.DataFrame, excluded: Mapping[str, dict]) -> Table
                  action=TableAction('exclude', OBJECT, '_point_id', 'Применить ручной фильтр', checked_column='_excluded'))
 
 
+def outlier_table(part: pd.DataFrame) -> Table:
+    labels = {'level': 'Уровень жидкости', 'pressure': 'Приведённое пластовое давление',
+              'p_excess': EXCESS_LABEL, 'p_wellhead': WELLHEAD_LABEL}
+    rows = part.assign(metric=part.field.map(labels), unit=np.where(part.field.eq('level'), 'м', UNITS['pressure']))
+    return Table('response-outliers', 'Автоматически исключённые замеры', rows.sort_values('date', ascending=False), [
+        Column('well', 'Скважина'), Column('horizon', 'Горизонт'), Column('date', 'Дата', kind='date'),
+        Column('metric', 'Показатель'), Column('unit', 'Единица'),
+        Column('value', 'Замер', decimals=2, kind='number'), Column('expected', 'По соседним замерам', decimals=2, kind='number'),
+        Column('limit', 'Порог отклонения', decimals=2, kind='number')],
+        note='Одиночный скачок с возвратом к прежнему уровню. Исходные замеры доступны в ручном фильтре. '
+             'Чтобы показать их на графиках, выключите автоисключение.', collapsed=True)
+
+
 class ResponseModule(Module):
     spec = ModuleSpec(
         id='response',
@@ -388,6 +401,9 @@ class ResponseModule(Module):
                   help='Давление из термобарики отчётов ГИС, приведённое к глубине приведения: отдельный ряд, подсказка программы. Нужны термобарика и альтитуды скважин'),
             Param('gis_depth', 'Глубина приведения, м а.о.', 'number', default=TARGET_ABS, minimum=-3000, maximum=500, unit='м', section=SECTION_VIEW,
                   help='Одна для всех скважин ПХГ; ниже моря — со знаком минус'),
+            Param('response_auto_outliers', 'Автоматически исключать вылеты', 'boolean', default=True,
+                  setting='response_auto_outliers', section='Контроль замеров',
+                  help='Общее правило проекта для реагирования и экспорта. Исключаются одиночные скачки на фоне соседних замеров. Исходная БД сохраняется.'),
             Param('gap_days', 'Прерывать кривую при паузе более', 'integer', default=GAP_DAYS, minimum=0, maximum=3650,
                   unit='сут', section=SECTION_VIEW,
                   help='Если между замерами прошло больше суток, чем здесь, кривая прерывается, а не тянется линией. 0 — не прерывать'),
@@ -434,6 +450,11 @@ class ResponseModule(Module):
             table = gis_pressure_table(gis, gis_depth)
             if table is not None:
                 result.tables.append(table)
+        if data.response_outliers is not None and not data.response_outliers.empty:
+            removed = sel.frame(data.response_outliers)
+            if not removed.empty:
+                result.summary.append(Stat('Автоматически исключено', str(len(removed))))
+                result.tables.append(outlier_table(removed))
         for field in RESPONSE_FIELDS:
             table = point_table(original, field, data.excluded)
             if table is not None:

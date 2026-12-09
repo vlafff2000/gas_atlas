@@ -84,6 +84,7 @@ EDITABLE_SETTINGS = {
     'auto_peaks': lambda v: isinstance(v, bool),
     'peak_factor': lambda v: not isinstance(v, bool) and 1 < float(v) <= 20,
     'manometer_wells': _names,
+    'response_auto_outliers': lambda v: isinstance(v, bool),
     # Состав меню: имена страниц 5.8 (``app/ui/navigation.PAGES``); None — меню по умолчанию.
     'visible_pages': lambda v: v is None or (isinstance(v, list) and all(navigation.ALIASES.get(x, x) in navigation.PAGES for x in v)),
     'working_horizons': lambda v: isinstance(v, list) and all(isinstance(h, str) for h in v),
@@ -103,7 +104,7 @@ EDITABLE_SETTINGS = {
     'an_colors': lambda v: isinstance(v, dict) and all(isinstance(k, str) and len(k) <= 40 and isinstance(x, str)
                                                        and re.fullmatch(r'#?[0-9A-Fa-f]{6}', x) for k, x in v.items()),
 }
-SETTING_LABELS = {'season_format': 'Вид названий сезонов', 'legend_order': 'Порядок подписей в легенде', 'r2_threshold': 'Порог R²', 'season_start': 'Первый месяц сезона отбора (1–12)',
+SETTING_LABELS = {'response_auto_outliers': 'Автоисключение вылетов реагирования', 'season_format': 'Вид названий сезонов', 'legend_order': 'Порядок подписей в легенде', 'r2_threshold': 'Порог R²', 'season_start': 'Первый месяц сезона отбора (1–12)',
                   'season_end': 'Последний месяц сезона отбора (1–12)', 'manometer_wells': 'Скважины с глубинными манометрами',
                   'auto_seasons': 'Определять сезоны по накопленному расходу', 'show_neutral_periods': 'Показывать нейтральные периоды в списках сезонов', 'season_gap_days': 'Минимальная пауза (нейтральный период), сут',
                   'season_rate_share': 'Порог расхода, % от типичного', 'season_schedule': 'Расписание периодов', 'peak_windows': 'Пиковые окна',
@@ -245,6 +246,10 @@ class Projects:
         # ЭЛПРО — сырой набор для сверки с расходами: исключённые точки отбора на него не действуют
         others = {n: d for n, d in raw.items() if n not in ('production', 'elpro')}
         prepared = exclusions.apply(others, settings)
+        response_outliers = None
+        if settings.get('response_auto_outliers', True) and 'response' in prepared:
+            from atlas.engine.modules.response_quality import filter_outliers
+            prepared['response'], response_outliers = filter_outliers(prepared['response'], set(settings.get('manometer_wells') or []))
         shown, original = dict(prepared), dict(others)
         if 'elpro' in raw:
             shown['elpro'] = original['elpro'] = raw['elpro']
@@ -255,6 +260,7 @@ class Projects:
                     settings.get('excluded_points', {}))
         data.settings, data.revision = settings, m.get('revision')
         data.gis_notes = unit_notes
+        data.response_outliers = response_outliers
         mapping = {w: dict(v) for w, v in cache.catalog()['mapping'].items()}
         for well, value in m.get('groups', {}).items():
             mapping.setdefault(well, {}).update(value)
@@ -293,6 +299,8 @@ class Projects:
         out = Data({k: data[k] for k in keep if k in data}, {k: data.raw[k] for k in keep if k in data.raw}, data.excluded)
         out.settings, out.revision, out.mapping, out.wells = data.settings, data.revision, data.mapping, data.wells
         out.project = data.project
+        if DatasetKind.RESPONSE in out:
+            out.response_outliers = data.response_outliers
         if {DatasetKind.MODEL, DatasetKind.MODEL_OBJECT, DatasetKind.MODEL_CELLS} & set(keep):
             self._add_models(out)
         return well_filter.apply(out, flt)      # фильтр скважин вкладки (у каждой вкладки свой)
