@@ -12,7 +12,7 @@ from ..contract import Column, Module, ModuleSpec, Note, Option, Param, ParamErr
 from ..domain import DatasetKind as D
 from .gdi import GdiModule, coefficient_columns, study_label, well_key
 from .gis import GisModule
-from . import gis_an_tables
+from . import _research_signals as signals, gis_an_tables
 
 
 def studies(frame, params):
@@ -56,17 +56,92 @@ def last_accepted(data, key, action):
     return {}
 
 
+def mode_audit(rows, excluded, coefficients):
+    frame = rows.reset_index(drop=True).copy()
+    frame['mode'] = frame.index + 1
+    frame['excluded_note'] = frame['_point_id'].map(lambda key: (excluded.get(key) or {}).get('reason', ''))
+    frame['dp2_pressure'] = float('nan')
+    if {'p_res', 'p_bh'} <= set(frame):
+        valid = frame.p_res.gt(frame.p_bh) & frame.p_bh.gt(0)
+        frame.loc[valid, 'dp2_pressure'] = frame.loc[valid, 'p_res']**2 - frame.loc[valid, 'p_bh']**2
+    frame['arithmetic_delta'] = frame['dp2_pressure'] - frame.dp2
+    valid_q = frame.q.where(frame.q.gt(0))
+    for label in ('db', 'calc'):
+        a, b = plain(coefficients[f'a_{label}']), plain(coefficients[f'b_{label}'])
+        frame[f'dp2_{label}'] = float('nan') if a is None or b is None else a * valid_q + b * valid_q**2
+        frame[f'error_{label}'] = (frame[f'dp2_{label}'] - frame.dp2) / frame.dp2.where(frame.dp2.gt(0)) * 100
+    return Table('research-modes-audit', 'Сверка каждого режима', frame, [
+        Column('mode', 'Строка режима', kind='number'), Column('q', 'Q', 'тыс. м³/сут', 3, 'number'),
+        Column('dp2', 'ΔP² в БД', decimals=3, kind='number'),
+        Column('dp2_pressure', 'Рпл² − Рзаб² по давлениям БД', decimals=3, kind='number'),
+        Column('arithmetic_delta', 'Расхождение ΔP²', decimals=3, kind='number'),
+        Column('dp2_db', 'По коэффициентам отчёта', decimals=3, kind='number'),
+        Column('error_db', 'Отклонение отчёта', '%', 2, 'number'),
+        Column('dp2_calc', 'По подбору', decimals=3, kind='number'),
+        Column('error_calc', 'Отклонение подбора', '%', 2, 'number'),
+        Column('excluded_note', 'Причина исключения')],
+        note='Арифметическая сверка использует давления из БД. ΔP² выражено в (кгс/см²)². '
+             'Знак отклонения показывает направление разницы относительно ΔP² из БД.')
+
+
+TRACE_VIEWS = ['trace', 'buildup', 'pressure_trace']
+SIGNAL_VIEWS = [*TRACE_VIEWS, 'las']
+
+
 class ResearchModule(Module):
     history_action = 'Принятая интерпретация ГДИ'
     spec = ModuleSpec(
         id='research', title='Рабочее место ГИС и ГДИ', group='Исследования скважин', order=29,
         description='Реестр ГДИ, сверка интерпретации и планшет ГИС по данным выбранного проекта.',
-        optional=(D.GDI, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
+        optional=(D.GDI, D.GDI_TRACE, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
         save_label='Принять вариант ГДИ',
         params=(
             Param('view', 'Раздел', 'choice', 'gdi', chart_kind=True,
-                  options=(Option('gdi', 'Исследования ГДИ'), Option('gis', 'Планшет ГИС'))),
+                  options=(Option('gdi', 'Исследования ГДИ'), Option('gis', 'Планшет ГИС'),
+                           Option('las', 'Кривые LAS'), Option('trace', 'Исходные записи давления'),
+                           Option('buildup', 'КВД'), Option('pressure_trace', 'Пересчёт давления'))),
             Param('well', 'Скважина', 'choice', '', dynamic=True, depends=('view',), empty='Все скважины'),
+            Param('record', 'Запись', 'choice', '', dynamic=True, depends=('view', 'well'),
+                  show_if={'view': SIGNAL_VIEWS}, empty='Первая доступная запись'),
+            Param('las_curves', 'Кривые', 'multi', [], dynamic=True, depends=('view', 'well', 'record'),
+                  show_if={'view': 'las'}),
+            Param('shut_in', 'Остановка (UTC)', 'text', '', show_if={'view': 'buildup'},
+                  help='Введите дату и время по журналу в формате ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
+            Param('shut_end', 'До (UTC)', 'text', '', show_if={'view': 'buildup'},
+                  help='При повторном пуске ограничьте интервал КВД временем до пуска.'),
+            Param('pressure_method', 'Метод', 'choice', 'static', show_if={'view': 'pressure_trace'}, options=(
+                  Option('static', 'Статическое затрубье'), Option('two_sections', 'Затрубье и поток от патрубка'))),
+            Param('port_tvd', 'Вертикальная глубина патрубка', 'number', 0, minimum=0, maximum=10000,
+                  unit='м', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('pipe_length', 'Длина пути от патрубка', 'number', 0, minimum=0, maximum=20000,
+                  unit='м', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('diameter_mm', 'Внутренний диаметр пути', 'number', 0, minimum=0, maximum=2000,
+                  unit='мм', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('roughness_mm', 'Абсолютная шероховатость', 'number', 0, minimum=0, maximum=10,
+                  unit='мм', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('viscosity_mpas', 'Динамическая вязкость газа', 'number', 0, minimum=0, maximum=1,
+                  unit='мПа·с', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('signed_q_thousand', 'Q (отбор +, закачка −)', 'number', 0, minimum=-10000, maximum=10000,
+                  unit='тыс. м³/сут', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'},
+                  help='Постоянный расход на выбранном интервале, приведённый к 20 °C, 1,01325 бар и Z=1.'),
+            Param('flow_from', 'Начало режима (UTC)', 'text', '',
+                  show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('flow_to', 'Конец режима (UTC)', 'text', '',
+                  show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('flow_confirm', 'Подтверждён путь и постоянный расход', 'boolean', False,
+                  show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('depth_tvd', 'Вертикальный перепад', 'number', 0, minimum=0, maximum=10000,
+                  unit='м', show_if={'view': 'pressure_trace'}),
+            Param('gas_gravity', 'Плотность газа по воздуху', 'number', 0, minimum=0, maximum=2,
+                  show_if={'view': 'pressure_trace'}),
+            Param('z_factor', 'Коэффициент Z', 'number', 0, minimum=0, maximum=2,
+                  show_if={'view': 'pressure_trace'}),
+            Param('temperature', 'Температура газового столба', 'number', 20, minimum=-80, maximum=300,
+                  unit='°C', show_if={'view': 'pressure_trace'}),
+            Param('atmosphere', 'Атмосферное давление для Ризб', 'number', 0, minimum=0, maximum=2,
+                  unit='бар', show_if={'view': 'pressure_trace'}),
+            Param('hydrostatic_confirm', 'Подтверждено статическое затрубье с сухим газом', 'boolean', False,
+                  show_if={'view': 'pressure_trace'}),
             Param('season', 'Сезон ГДИ', 'choice', '', dynamic=True, depends=('well',), show_if={'view': 'gdi'}, empty='Все сезоны'),
             Param('research', 'Исследование', 'choice', '', dynamic=True, depends=('well', 'season'),
                   show_if={'view': 'gdi'}, empty='Последнее исследование'),
@@ -82,8 +157,17 @@ class ResearchModule(Module):
     )
 
     def options(self, name, data, params):
+        view = params['view']
+        kind = (D.GIS_LAS if view == 'las' else D.GDI_TRACE if view in TRACE_VIEWS else
+                D.GIS_PACKS if view == 'gis' else D.GDI)
+        if name == 'record':
+            return ['', *(label for label, _ in signals.records(data, kind, params['well']))]
+        if name == 'las_curves':
+            found = dict(signals.records(data, kind, params['well']))
+            frame = found.get(params['record'] or next(iter(found), ''))
+            return frame.curve.unique().tolist() if frame is not None else []
         if name == 'well':
-            frame = data.raw.get(D.GIS_PACKS if params['view'] == 'gis' else D.GDI)
+            frame = data.raw.get(kind)
             wells = sorted(frame.well.dropna().astype(str).unique(), key=well_key) if frame is not None else []
             return wells if params['view'] == 'gis' else ['', *wells]
         if name == 'season':
@@ -103,6 +187,10 @@ class ResearchModule(Module):
         return super().options(name, data, params)
 
     def run(self, data, params):
+        if params['view'] == 'las':
+            return signals.las(data, params)
+        if params['view'] in TRACE_VIEWS:
+            return signals.temporal(data, params)
         if params['view'] == 'gis':
             wells = self.options('well', data, params)
             well = params['well'] or next(iter(wells), '')
@@ -145,6 +233,7 @@ class ResearchModule(Module):
         result.tables.append(Table('research-fit', 'Коэффициенты и качество', fit, coefficient_columns()))
         comparison = []
         row = fit.iloc[0]
+        result.tables.append(mode_audit(original, data.excluded, row))
         for label, field in (('a', 'a'), ('b', 'b'), ('R²', 'r2')):
             reference, computed = plain(row[f'{field}_db']), plain(row[f'{field}_calc'])
             delta = computed - reference if reference is not None and computed is not None else None

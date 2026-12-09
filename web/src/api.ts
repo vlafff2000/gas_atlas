@@ -260,6 +260,11 @@ export const LARGE_DEMO_HINT = 'Синтетика для проверки ск�
   + 'реагирование 200 000, кроссплот 500 000 пар. Создание занимает 10–20 секунд.'
 
 export const api = {
+  importResearchFile: (project: string, file: File, fields: Record<string, string>) =>
+    request<{ project: Project; message: string; record: string }>(
+      '/api/projects/' + encodeURIComponent(project) + '/import/research-file?' + new URLSearchParams({ name: file.name, ...fields }),
+      { method: 'POST', body: file }),
+
   balanceLoad: (password: string) => request<{ token: string; count: number }>('/api/balance/load', json('POST', { password })),
   modules: () => request<ModuleSpec[]>('/api/modules'),
   projects: () => request<Project[]>('/api/projects'),
