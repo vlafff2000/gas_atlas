@@ -9,6 +9,7 @@ import pandas as pd
 from ..contract import Axis, Chart, Column, Event, Note, Result, Series, Stat, Table
 from ..domain import DatasetKind as D
 from ..research_import import record_label
+from ._research_horner import horner
 from ._research_pressure import dry_gas_density_factor, profile
 
 TRACE_LOCATIONS = {'annulus': 'затрубье', 'tubing': 'НКТ', 'downhole': 'забой', 'flowline': 'шлейф'}
@@ -275,6 +276,8 @@ def buildup(result, clean, gaps, record, reference, params):
     result.charts.append(Chart(f'buildup-{record}', 'Кривая восстановления давления',
                                Axis('После остановки', 'ч'), Axis(f'Давление ({reference})', 'бар'),
                                series=[Series('Измерения', elapsed.to_numpy() / 3600, part.pressure_bar.to_numpy(), 'points')]))
+    if params['use_horner']:
+        horner(result, part, gaps, elapsed, record, params)
     later = elapsed.gt(0)
     if later.sum() < 3:
         return
