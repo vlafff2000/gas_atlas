@@ -73,6 +73,8 @@ export function SettingsPage({ project, onProject, onOpen }: PageProps) {
         </div>
       </header>
 
+      <StorageSettings key={project.id} project={project} onProject={onProject} thin={thin} />
+
       <section className="form-block">
         <h2>Правила</h2>
         <div className="form-row">
@@ -275,4 +277,85 @@ export function SettingsPage({ project, onProject, onOpen }: PageProps) {
       <Toast text={toast} onClose={closeToast} />
     </>
   )
+}
+
+function StorageSettings({ project, onProject, thin }: Pick<PageProps, 'project' | 'onProject'> & { thin: boolean }) {
+  const duckdb = project.storage_engine === 'duckdb'
+  const [busy, setBusy] = useState('')
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null)
+  const [options, setOptions] = useState<{ id: string; title: string }[]>([])
+  const [disabled, setDisabled] = useState<string[]>([])
+  const [summaries, setSummaries] = useState<Awaited<ReturnType<typeof projectsApi.prepareGraphs>>['views']>([])
+  useEffect(() => {
+    let active = true
+    if (duckdb) projectsApi.graphCacheOptions(project.id)
+      .then(items => { if (active) setOptions(items) })
+      .catch(e => { if (active) setStatus({ ok: false, text: (e as Error).message }) })
+    return () => { active = false }
+  }, [duckdb, project.id, project.revision])
+
+  const migrate = async () => {
+    setBusy('migrate'); setStatus(null)
+    try {
+      onProject(await projectsApi.migrateDuckDB(project.id, project.revision))
+      setStatus({ ok: true, text: 'Таблицы проверены. Проект переключён на DuckDB.' })
+    } catch (error) {
+      setStatus({ ok: false, text: (error as Error).message })
+    } finally { setBusy('') }
+  }
+
+  const prepare = async () => {
+    setBusy('prepare'); setStatus(null); setSummaries([])
+    try {
+      const specs = await api.modules()
+      const chosen = options.filter(o => !disabled.includes(o.id))
+      for (const [index, item] of chosen.entries()) {
+        const spec = specs.find(s => s.id === item.id)
+        if (!spec) continue
+        setStatus({ ok: true, text: `${index + 1} из ${chosen.length} · ${item.title}` })
+        const saved = await api.savedState(project.id, item.id)
+        let local: Record<string, unknown> = {}
+        try { local = JSON.parse(localStorage.getItem(`atlas:params:${project.id}:${item.id}`) ?? '{}') || {} } catch { /* сохранённый вид проекта */ }
+        const source = { ...saved.panel, ...local }
+        const params: Record<string, unknown> = {}
+        for (const p of spec.params) {
+          if (p.setting && project.settings[p.setting] != null) params[p.name] = project.settings[p.setting]
+          else if (p.name in source) params[p.name] = source[p.name]
+        }
+        if ('well_filter' in source || project.settings.well_filter) params.well_filter = source.well_filter ?? project.settings.well_filter
+        const result = await projectsApi.prepareGraphs(project.id, [{ module: item.id, params }], thin)
+        setSummaries(old => [...old, ...result.views])
+      }
+      setStatus(null)
+    } catch (error) {
+      setStatus({ ok: false, text: (error as Error).message })
+    } finally { setBusy('') }
+  }
+
+  return <section className="form-block">
+    <h2>Хранение данных и графики</h2>
+    <p>Таблицы проекта хранятся в {duckdb ? 'DuckDB' : 'Parquet'}.</p>
+    {!duckdb && <>
+      <p className="muted">Атлас сверит все строки и переключит этот проект. Снимок до перехода останется в копиях данных.</p>
+      <button type="button" className="primary" disabled={!!busy} onClick={() => void migrate()}>
+        {busy === 'migrate' ? 'Перенос и проверка таблиц…' : 'Перейти на DuckDB'}
+      </button>
+    </>}
+    {duckdb && options.length > 0 && <>
+      <p className="muted">Атлас сохраняет готовые графики по данным проекта. Можно заранее рассчитать виды с последними параметрами этого окна или с сохранёнными настройками проекта.</p>
+      <details>
+        <summary>Разделы для подготовки</summary>
+        <div className="toolbar">{options.map(item => <label key={item.id}>
+          <input type="checkbox" checked={!disabled.includes(item.id)} disabled={!!busy} onChange={e => setDisabled(
+            old => e.target.checked ? old.filter(id => id !== item.id) : [...old, item.id]
+          )} /> {item.title}
+        </label>)}</div>
+      </details>
+      <button type="button" className="quiet" disabled={!!busy || options.every(o => disabled.includes(o.id))} onClick={() => void prepare()}>
+        {busy === 'prepare' ? 'Подготовка графиков…' : 'Подготовить графики'}
+      </button>
+      {summaries.length > 0 && <ul>{summaries.map(row => <li key={row.module}>{row.title} — {row.message}{row.stored ? `, графиков ${row.charts}` : ''}</li>)}</ul>}
+    </>}
+    {status && <p className={'note ' + (status.ok ? 'info' : 'warning')} role="status">{status.text}</p>}
+  </section>
 }

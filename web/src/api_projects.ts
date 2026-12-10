@@ -112,6 +112,11 @@ export const projectsApi = {
   setObject: (pid: string, object: string, revision: number) => request<Project>(`${P(pid)}/object`, json('POST', { object, revision })),
   rename: (pid: string, name: string, revision: number) => request<Project>(`${P(pid)}/rename`, json('POST', { name, revision })),
   copy: (pid: string, engine?: 'duckdb' | 'parquet') => request<Project>(`${P(pid)}/copy`, json('POST', { engine })),
+  migrateDuckDB: (pid: string, revision: number) => request<Project>(`${P(pid)}/storage/duckdb`, json('POST', { revision })),
+  graphCacheOptions: (pid: string) => request<{ id: string; title: string }[]>(`${P(pid)}/graph-cache`),
+  prepareGraphs: (pid: string, views: { module: string; params: Record<string, unknown> }[], thin: boolean) =>
+    request<{ views: { module: string; title: string; charts: number; stored: boolean; message: string }[] }>(
+      `${P(pid)}/graph-cache`, json('POST', { views, thin })),
   settings: (pid: string, values: Record<string, unknown>) =>
     request<Project>(`${P(pid)}/settings`, json('PATCH', { values })),
   versions: (pid: string) => request<{ versions: DataVersion[]; keep: number }>(`${P(pid)}/versions`),

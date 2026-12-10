@@ -215,8 +215,13 @@ def routes(projects: Projects) -> list[Route]:
         engine = body.get('engine')
         if engine is not None and engine not in ('duckdb', 'parquet'):
             raise ValueError('Формат хранения должен быть parquet или duckdb.')
-        new = projects.store.restore(projects.store.backup(pid, True), engine=engine)
+        new = projects.store.restore(projects.store.backup(pid, True), engine=engine or projects.manifest(pid).get('storage_engine', 'parquet'))
         return JSONResponse(projects.summary(projects.manifest(new)), status_code=201)
+
+    def migrate_storage(request, body):
+        pid = request.path_params['pid']
+        projects.manifest(pid)
+        return projects.summary(projects.store.migrate_to_duckdb(pid, revision(body)))
 
     def backup(request, body):
         pid = request.path_params['pid']
@@ -296,6 +301,7 @@ def routes(projects: Projects) -> list[Route]:
         Route('/api/projects/{pid}/details', E(info)),
         Route('/api/projects/{pid}/rename', E(rename), methods=['POST']),
         Route('/api/projects/{pid}/object', E(set_object), methods=['POST']),
+        Route('/api/projects/{pid}/storage/duckdb', E(migrate_storage), methods=['POST']),
         Route('/api/projects/{pid}/copy', E(copy), methods=['POST']),
         Route('/api/projects/{pid}/backup', E(backup)),
         Route('/api/projects/{pid}/versions', E(versions)),
