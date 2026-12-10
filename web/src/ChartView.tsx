@@ -401,6 +401,7 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
         color: ink, fontSize: as.tick_size ?? SIZE.tick, fontFamily: family, hideOverlap: true, margin: 10,
         fontWeight: as.tick_bold ? 700 : undefined, fontStyle: as.tick_italic ? 'italic' : undefined,
         ...(as.label_rotate ? { rotate: as.label_rotate } : {}),
+        ...(position === 'y' && a.scale === 'category' ? { width: gridLeft(chart) - 16, overflow: 'truncate' } : {}),
         ...(a.scale === 'time'
           ? dateFormat ? { formatter: dateFormat } : { formatter: { year: '{yyyy}', month: '{MM}.{yyyy}', day: '{dd}.{MM}', hour: '{HH}:{mm}', minute: '{HH}:{mm}', second: '{HH}:{mm}:{ss}', none: '{dd}.{MM}.{yyyy}' } }
           : a.scale === 'category' ? (as.category_names || as.category_wrap ? { formatter: (v: string) => categoryLabel(String(v), as), interval: 0 } : {}) : surfaceAxis(a) ? { rich: { pressure: { color: as.surface_pressure_tick_color || a.color || as.surface_pressure_line_color || as.line_color ? displayInk(as.surface_pressure_tick_color || a.color || as.surface_pressure_line_color || as.line_color!, chart) : surfaceAutoColor(chart, Y_NAMES.indexOf(position as YName), true) }, level: { color: as.surface_level_tick_color || a.color || as.surface_level_line_color || as.line_color ? displayInk(as.surface_level_tick_color || a.color || as.surface_level_line_color || as.line_color!, chart) : surfaceAutoColor(chart, Y_NAMES.indexOf(position as YName), false) }, zero: { color: ink } }, formatter: (v: number) => v > 0 ? `{pressure|+${formatNumber(v, as.decimals ?? null)}}` : v < 0 ? `{level|${formatNumber(v, as.decimals ?? null)}}` : '{zero|0}' } : { formatter: (v: number) => formatNumber(positiveNumber(v, as.positive) / factor, as.decimals ?? null) }),
@@ -1929,7 +1930,15 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
 
 /** Поля поля графика слева и справа: таблица под графиком берёт те же числа, и ячейка каждой категории стоит ровно под её столбцом. */
 const TABLE_LABEL = 150      // ширина подписей строк таблицы под графиком (названия наборов данных переносятся)
-const gridLeft = (chart: Chart) => chart.table ? (chart.table.aligned ? ALIGN_LABEL + ALIGN_FUND : TABLE_LABEL) : surfaceAxis(chart.y) ? 148 : 78
+const gridLeft = (chart: Chart) => {
+  if (chart.table) return chart.table.aligned ? ALIGN_LABEL + ALIGN_FUND : TABLE_LABEL
+  if (surfaceAxis(chart.y)) return 148
+  if (chart.y.scale === 'category') {
+    const chars = Math.max(0, ...(chart.y.categories ?? []).map(label => label.length))
+    return Math.max(78, Math.min(205, 18 + chars * (chart.y.style?.tick_size ?? SIZE.tick) * .55))
+  }
+  return 78
+}
 const gridRight = (chart: Chart) =>
   (yCount(chart) > 1 ? Y_BAND * (yCount(chart) - 1) + (chart.y2 && surfaceAxis(chart.y2) ? 70 : 0) : calloutsOf(chart) === 'box' && chart.series.some(x => x.segments) ? 44 : 20)
   + (chart.series.some(x => x.kind === 'points' && x.values?.some(v => v != null)) ? 110 : 0)

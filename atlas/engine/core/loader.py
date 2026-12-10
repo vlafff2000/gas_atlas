@@ -553,6 +553,7 @@ def load_file(path, module='auto', production_kind='withdrawal', production_unit
                 reasons.loc[df.pressure.isna() | df.pressure.lt(0)]='Некорректное или отрицательное давление объекта'
             elif detected=='annulus':
                 # Межколонка: расход из МКП и давление МКД — неотрицательные числа, пустые значения — нули, как в базе.
+                df['q_measured']=df.q.notna(); df['p_measured']=df.p.notna()
                 df['q']=df.q.fillna(0.0); df['p']=df.p.fillna(0.0)
                 reasons.loc[df.q.lt(0)|df.p.lt(0)]='Расход или давление межколонки не может быть отрицательным'
             elif detected=='water_factor':
