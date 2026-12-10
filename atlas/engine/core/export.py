@@ -407,12 +407,19 @@ def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=Fals
                 if not categories:categories=list(dict.fromkeys(str(x) for t in (bars or boxes) for x in (t.x if t.x is not None else [t.name])))
             cat_stack={};combo_bars=Bars([t for t in bars if is_combo(t)]);combo_areas=Areas();bar_values=[]
             layered=any(is_back(t) for t in traces) and not excel;overlays={};bases={};names=Names()
+            categorical_y = {name: list(layout.categoryarray) for name, layout in [
+                ('y', fig.layout.yaxis), *((name, getattr(fig.layout, 'yaxis' + name[1:])) for name in rights)
+            ] if layout.type == 'category' and layout.categoryarray}
+            y_positions = {name: {str(label): i for i, label in enumerate(labels)} for name, labels in categorical_y.items()}
             for t in traces:
                 target=rights.get(t.yaxis,ax)
                 sid=names.series(t.name);part={'series':sid,'axis':t.yaxis if t.yaxis in rights else 'y'}      # элемент сцены
                 base_axes=target
                 if layered and is_combo(t) and not is_back(t):target=overlays.setdefault(id(target),overlay(ax));bases[id(target)]=base_axes      # линии и точки — над столбцами и областями
-                x=list(decode_arrays(t.x)) if t.x is not None else [];y=np.array(decode_arrays(t.y),dtype=float) if t.y is not None else np.array([])
+                x = list(decode_arrays(t.x)) if t.x is not None else []
+                values = decode_arrays(t.y) if t.y is not None else []
+                positions = y_positions.get(t.yaxis or 'y')
+                y = np.asarray([positions.get(str(value), np.nan) for value in values] if positions is not None else values, dtype=float)
                 label=mpl_text(t.name) if t.showlegend is not False else '_nolegend_'
                 if t.type=='box':
                     bi=next(i for i,b in enumerate(boxes) if b is t)
@@ -540,6 +547,11 @@ def _figure_bytes(fig,fmt='png',dpi=300,width_mm=220,height_mm=None,compact=Fals
             if isinstance(fig.layout.meta,dict) and fig.layout.meta.get('style'):
                 from .export_style import apply_style
                 apply_style(f,ax,rights,fig.layout.meta['style'],title,k,base,date_axis)      # ручное оформление конструктора: последнее слово за инженером
+            for name, labels in categorical_y.items():
+                target = rights.get(name, ax)
+                target.set_yticks(range(len(labels)), [mpl_text(label) for label in labels])
+                limits = (-.5, len(labels) - .5)
+                target.set_ylim(*(limits[::-1] if target.yaxis_inverted() else limits))
             from ..modules.response import EXCESS_AXIS_LABEL
             for name, target in [('y', ax), *rights.items()]:
                 layout = getattr(fig.layout, 'yaxis' if name == 'y' else 'yaxis' + name[1:])
