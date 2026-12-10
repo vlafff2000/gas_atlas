@@ -87,7 +87,7 @@ export function ImportPage({ project, onProject, onCreated, pressure, researchFi
       <header className="module-title">
         <div>
           <h1>Импорт данных</h1>
-          <p className="lede">PDF и записи приборов загрузите во вкладке <a href="#/@import/research">«Отчёты и записи ГДИ»</a>. Простой режим: перетащите все файлы сразу. Подробный: настройка шапки и колонок каждого листа.
+          <p className="lede">Отчёты и записи приборов загрузите во вкладке <a href="#/@import/research">«Отчёты и записи ГИС и ГДИ»</a>. Простой режим: перетащите все файлы сразу. Подробный: настройка шапки и колонок каждого листа.
             ЭЛПРО, учёт газа, ГИС, положение скважин, замеры воды и ГГХ распознаются сами и идут в той же проверке и той же загрузке, как и книги давлений для кроссплота. Вкладка «Давления: тонкая настройка» нужна только чтобы вручную уточнить роли листов и сценарии.
             Какие колонки и форматы нужны — в <a href={tab === 'pressure' ? '#/@help/pressure' : '#/@help'}>справке по форматам данных</a>.</p>
         </div>
@@ -101,7 +101,7 @@ export function ImportPage({ project, onProject, onCreated, pressure, researchFi
         <>
           <div className="tabs" role="tablist">
             <button type="button" role="tab" aria-selected={tab === 'tables'} onClick={() => setTab('tables')}>Таблицы исследований, эксплуатации и ГГХ</button>
-            <button type="button" role="tab" aria-selected={tab === 'research'} onClick={() => setTab('research')}>Отчёты и записи ГДИ</button>
+            <button type="button" role="tab" aria-selected={tab === 'research'} onClick={() => setTab('research')}>Отчёты и записи ГИС и ГДИ</button>
             <button type="button" role="tab" aria-selected={tab === 'pressure'} onClick={() => setTab('pressure')}>Давления: тонкая настройка листов и сценариев</button>
           </div>
           {project.demo && <div className="note warning">Это демонстрационный проект. Для рабочих файлов создайте отдельный проект.</div>}

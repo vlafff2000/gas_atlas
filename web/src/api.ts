@@ -265,17 +265,18 @@ export interface ResearchReportReview {
   fields: { section: string; label: string; row: string; unit: string; value: string }[]
   comparisons: { parameter: string; report: unknown; project: unknown; unit: string; source: string; status: string }[]
   issues: [string, string][]; pages: string[]; database_rows: number; duplicate: boolean; known: boolean
+  counts?: { label: string; extracted: number; added: number }[]
   diameter_mm: number | null; formation_temperature: number | null
   pvt_input: { text: string; temperature: number; source: string } | null
 }
 
 export const api = {
-  inspectResearchReport: (project: string, file: File, ocr: boolean) =>
-    request<ResearchReportReview>(`/api/projects/${encodeURIComponent(project)}/import/gdi-report/inspect?`
+  inspectResearchReport: (project: string, file: File, ocr: boolean, kind: 'gdi' | 'gis' = 'gdi') =>
+    request<ResearchReportReview>(`/api/projects/${encodeURIComponent(project)}/import/${kind}-report/inspect?`
       + new URLSearchParams({ name: file.name, ocr: String(ocr) }), { method: 'POST', body: file }),
-  applyResearchReport: (project: string, token: string, append: boolean) =>
+  applyResearchReport: (project: string, token: string, append: boolean, kind: 'gdi' | 'gis' = 'gdi') =>
     request<{ project: Project; well: string; message: string }>(
-      `/api/projects/${encodeURIComponent(project)}/import/gdi-report/apply`, json('POST', { token, append })),
+      `/api/projects/${encodeURIComponent(project)}/import/${kind}-report/apply`, json('POST', { token, append })),
 
   importResearchFile: (project: string, file: File, fields: Record<string, string>) =>
     request<{ project: Project; message: string; record: string; location: string }>(

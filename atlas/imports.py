@@ -188,7 +188,7 @@ class Imports:
         out = {'token': item.token, 'name': item.name, 'bytes': len(content), 'binary': item.binary}
         if content.startswith(b'%PDF-'):
             return {**out, 'format': 'PDF', 'sheets': [],
-                    'error': 'Отчёт ГДИ загрузите на вкладке «Отчёты и записи ГДИ».'}
+                    'error': 'Отчёт ГИС или ГДИ загрузите на вкладке «Отчёты и записи ГИС и ГДИ».'}
         if Path(item.name).suffix.lower() in ('.txt', '.tsv', '.csv'):
             from .research_import import read_text, recorder_format
             try:
@@ -197,7 +197,7 @@ class Imports:
                 native = None
             if native:
                 return {**out, 'format': 'TXT', 'sheets': [],
-                        'error': 'Запись прибора распознана. Загрузите её на вкладке «Отчёты и записи ГДИ».'}
+                        'error': 'Запись прибора распознана. Загрузите её на вкладке «Отчёты и записи ГИС и ГДИ».'}
         try:
             fmt, tables = self.sample(item.token)
             out.update(format=fmt, sheets=list(tables), error='',

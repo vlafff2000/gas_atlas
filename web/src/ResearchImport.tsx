@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, type Project, type ResearchReportReview } from './api'
 
-type Kind = 'trace' | 'report' | 'las'
+type Kind = 'trace' | 'report' | 'gis-report' | 'las'
 
 const valueText = (value: unknown) => Array.isArray(value)
   ? value.map(row => Array.isArray(row) ? row.join('–') : String(row)).join(', ') || '—'
@@ -11,7 +11,7 @@ export function ResearchImport({ project, view, well, onProject }: {
   project: string; view: string; well: string
   onProject: (p: Project, well: string, record: string, target: string, inputs?: Record<string, string | number>) => void
 }) {
-  const [kind, setKind] = useState<Kind>(view === 'las' ? 'las' : view === 'reports' ? 'report' : 'trace')
+  const [kind, setKind] = useState<Kind>(view === 'las' ? 'las' : view === 'gis' ? 'gis-report' : view === 'reports' ? 'report' : 'trace')
   const [files, setFiles] = useState<File[]>([])
   const [target, setTarget] = useState('')
   const [location, setLocation] = useState('auto')
@@ -26,14 +26,18 @@ export function ResearchImport({ project, view, well, onProject }: {
   const [review, setReview] = useState<ResearchReportReview | null>(null)
   const [status, setStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const destination = target || well
+  const isGis = kind === 'gis-report'
+  const isReport = kind === 'report' || isGis
+  const reportKind = isGis ? 'gis' : 'gdi'
+  const canOcr = isReport && !(isGis && /\.docx?$/i.test(files[0]?.name ?? ''))
 
   const submit = async () => {
-    if (!files.length || (kind !== 'report' && !destination.trim()) || (kind === 'trace' && !reference)) return
+    if (!files.length || (!isReport && !destination.trim()) || (kind === 'trace' && !reference)) return
     setBusy(true); setStatus(null); setReview(null)
     try {
-      if (kind === 'report') {
+      if (isReport) {
         setUseReportParams(false); setUseModelPvt(false)
-        setReview(await api.inspectResearchReport(project, files[0], ocr))
+        setReview(await api.inspectResearchReport(project, files[0], canOcr && ocr, reportKind))
         return
       }
       const input: Record<string, string> = kind === 'las' ? { well: destination.trim() }
@@ -56,14 +60,14 @@ export function ResearchImport({ project, view, well, onProject }: {
     if (!review) return
     setBusy(true); setStatus(null)
     try {
-      const result = await api.applyResearchReport(project, review.token, append)
+      const result = await api.applyResearchReport(project, review.token, append, reportKind)
       const inputs: Record<string, string | number> = {}
       if (useReportParams && review.diameter_mm && review.diameter_mm <= 2000) inputs.diameter_mm = review.diameter_mm
       if (useReportParams && review.formation_temperature != null && review.formation_temperature >= -80 && review.formation_temperature <= 300) {
         inputs.horner_temperature = review.formation_temperature
       }
       if (useModelPvt && review.pvt_input) inputs.horner_pvt = review.pvt_input.text
-      onProject(result.project, result.well, '', append ? 'gdi' : 'reports', inputs)
+      onProject(result.project, result.well, '', append && !isGis ? 'gdi' : 'reports', inputs)
       setStatus({ ok: true, message: result.message })
       setReview(null)
     } catch (error) {
@@ -77,7 +81,7 @@ export function ResearchImport({ project, view, well, onProject }: {
       <label className="field">Тип файла <select value={kind} disabled={busy} onChange={e => {
         setKind(e.target.value as Kind); setFiles([]); setReview(null); setStatus(null)
       }}>
-        <option value="trace">Записи давления</option><option value="report">PDF-отчёт ГДИ</option><option value="las">Кривые LAS</option>
+        <option value="trace">Записи давления</option><option value="report">PDF-отчёт ГДИ</option><option value="gis-report">Отчёт ГИС (PDF или Word)</option><option value="las">Кривые LAS</option>
       </select></label>
       <label className="field">{kind === 'trace' ? 'Файлы записей' : 'Файл'} <input key={kind} type="file"
         accept={kind === 'trace' ? '.txt,.csv,.tsv,.xls,.xlsx' : kind === 'las' ? '.las' : undefined}
@@ -92,11 +96,12 @@ export function ResearchImport({ project, view, well, onProject }: {
         <li><b>Затрубное давление.</b> TXT с табуляцией, например <code>313затр.txt</code>. Колонки <code>D:Дата, M:Время, P:Давление, кгс/см2</code>. Примеры <code>09.12.26</code>, <code>09:42:50:000</code>, <code>0,073</code>. Для обоих TXT подходят Windows-1251 и UTF-8.</li>
         <li><b>Универсальная запись.</b> CSV, TXT, TSV, XLS, XLSX с <code>pressure</code> и <code>time</code> (UTC или с поясом) либо <code>elapsed_s</code> с заданным началом UTC. Дополнительно <code>temperature_c</code>, <code>q_thousand_m3_day</code>, <code>choke_pct</code>, <code>regime</code>.</li>
         <li><b>Отчёт ГДИ.</b> PDF, в том числе без расширения. Скан обрабатывает локальный комплект «Распознавание». Файлы из архива сначала распакуйте.</li>
-        <li><b>ГИС.</b> LAS 2.0 ASCII с глубиной в метрах или футах.</li>
+        <li><b>Отчёт ГИС.</b> PDF, DOC или DOCX с номером скважины и датой исследования. Сканы PDF читаются через локальное OCR.</li>
+        <li><b>Кривые ГИС.</b> LAS 2.0 ASCII с глубиной в метрах или футах.</li>
       </ul>
     </details>
     <form className="toolbar" onSubmit={e => { e.preventDefault(); void submit() }}>
-      {kind !== 'report' && <label className="field">Скважина <input value={destination}
+      {!isReport && <label className="field">Скважина <input value={destination}
         onChange={e => setTarget(e.target.value)} required maxLength={80} /></label>}
       {kind === 'trace' && <>
         <label className="field">Место измерения <select value={location} onChange={e => setLocation(e.target.value)}>
@@ -115,12 +120,12 @@ export function ResearchImport({ project, view, well, onProject }: {
         <label className="field">Начало для elapsed_s, UTC <input type="datetime-local" value={origin}
           onChange={e => setOrigin(e.target.value)} step={1} /></label>
       </>}
-      {kind === 'report' && <label><input type="checkbox" checked={ocr} onChange={e => {
+      {canOcr && <label><input type="checkbox" checked={ocr} onChange={e => {
         setOcr(e.target.checked); setReview(null)
       }} /> Распознать весь PDF с помощью OCR</label>}
       <button className="primary" type="submit"
-        disabled={busy || !files.length || (kind !== 'report' && !destination.trim()) || (kind === 'trace' && !reference)}>
-        {busy ? 'Обработка…' : kind === 'report' ? 'Проверить отчёт' : 'Загрузить записи в проект'}
+        disabled={busy || !files.length || (!isReport && !destination.trim()) || (kind === 'trace' && !reference)}>
+        {busy ? 'Обработка…' : isReport ? 'Проверить отчёт' : 'Загрузить записи в проект'}
       </button>
     </form>
     {status && <p className={'note ' + (status.ok ? 'info' : 'warning')} role="status">{status.message}</p>}
@@ -128,17 +133,22 @@ export function ResearchImport({ project, view, well, onProject }: {
       <h3>{review.name} · скв. {review.well} · {review.started.replace('T', ' ')}</h3>
       <p>{review.source} · {review.method || 'метод не указан'} · строк для БД: {review.database_rows}.</p>
       {review.known && <p>Этот файл уже прикреплён к проекту.</p>}
-      {review.duplicate && <p>В БД уже есть это исследование или запись за эту дату без времени начала. Можно сохранить сам отчёт.</p>}
+      {review.duplicate && <p>{isGis ? 'Данные за эти даты уже есть в соответствующих таблицах ГИС. Можно сохранить сам отчёт.'
+        : 'В БД уже есть это исследование или запись за эту дату без времени начала. Можно сохранить сам отчёт.'}</p>}
+      {review.counts && review.counts.length > 0 && <table>
+        <thead><tr><th>Таблица ГИС</th><th>Распознано строк</th><th>Будет добавлено</th></tr></thead>
+        <tbody>{review.counts.map(row => <tr key={row.label}><td>{row.label}</td><td>{row.extracted}</td><td>{row.added}</td></tr>)}</tbody>
+      </table>}
       {review.issues.length > 0 && <details open>
         <summary>Замечания к распознанным данным</summary>
         <ul>{review.issues.map(([field, issue], i) => <li key={i}>{field} — {issue}</li>)}</ul>
       </details>}
-      <details open><summary>Сверка с данными Газового Атласа</summary>
+      {review.comparisons.length > 0 && <details open><summary>Сверка с данными Газового Атласа</summary>
         <table><thead><tr>{['Параметр', 'Отчёт', 'Проект', 'Единица', 'Источник', 'Результат'].map(c => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>{review.comparisons.map((row, i) => <tr key={i}>
             {[row.parameter, row.report, row.project, row.unit, row.source, row.status].map((cell, j) => <td key={j}>{valueText(cell)}</td>)}
           </tr>)}</tbody></table>
-      </details>
+      </details>}
       <details><summary>Распознанные таблицы и текст</summary>
         <table><thead><tr>{['Раздел', 'Параметр', 'Строка или режим', 'Единица', 'Значение'].map(c => <th key={c}>{c}</th>)}</tr></thead>
           <tbody>{review.fields.map((row, i) => <tr key={i}>
@@ -155,7 +165,7 @@ export function ResearchImport({ project, view, well, onProject }: {
       <div className="toolbar">
         <button type="button" onClick={() => void save(false)} disabled={busy || review.known}>Сохранить отчёт</button>
         {!review.duplicate && review.database_rows > 0 && <button className="primary" type="button" disabled={busy}
-          onClick={() => void save(true)}>Сохранить отчёт и добавить исследование в БД</button>}
+          onClick={() => void save(true)}>{isGis ? 'Сохранить отчёт и добавить данные ГИС' : 'Сохранить отчёт и добавить исследование в БД'}</button>}
       </div>
     </section>}
   </section>
