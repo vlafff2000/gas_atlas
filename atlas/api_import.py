@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import import_checklist, render, research_import
+from . import import_checklist, render, research_import, research_reports
 from .api import Failure, error
 from .contract import MissingData, ParamError
 from .imports import Imports
@@ -79,6 +79,7 @@ def attachment(content: bytes, name: str, mime: str) -> Response:
 
 def routes(projects) -> list[Route]:
     imports = Imports(projects)
+    reports = research_reports.Reports(projects)
 
     def upload(request, body: bytes):
         if len(body) > MAX_UPLOAD:
@@ -118,6 +119,11 @@ def routes(projects) -> list[Route]:
         Route('/api/projects/{pid}/import/research-file',
               _wrap(lambda r, b: research_import.import_file(projects, pid(r), r.query_params, b), raw_body=True),
               methods=['POST']),
+        Route('/api/projects/{pid}/import/gdi-report/inspect',
+              _wrap(lambda r, b: reports.inspect(pid(r), r.query_params.get('name', ''),
+                                                  b, r.query_params.get('ocr') == 'true'), raw_body=True), methods=['POST']),
+        Route('/api/projects/{pid}/import/gdi-report/apply',
+              _wrap(lambda r, b: reports.apply(pid(r), b.get('token'), b.get('append') is True)), methods=['POST']),
         Route('/api/import/files', _wrap(upload, raw_body=True), methods=['POST']),
         Route('/api/import/files/{token}', _wrap(file_bytes)),
         Route('/api/import/files/{token}/plan.xlsx', _wrap(plan_xlsx)),

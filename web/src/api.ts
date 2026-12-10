@@ -260,9 +260,25 @@ export async function chartPng(path: string, body: unknown): Promise<Blob> {
 export const LARGE_DEMO_HINT = 'Синтетика для проверки скорости: отбор и закачка 1 000 000 строк, ГДИ 300 000, '
   + 'реагирование 200 000, кроссплот 500 000 пар. Создание занимает 10–20 секунд.'
 
+export interface ResearchReportReview {
+  token: string; name: string; well: string; started: string; source: string; method: string
+  fields: { section: string; label: string; row: string; unit: string; value: string }[]
+  comparisons: { parameter: string; report: unknown; project: unknown; unit: string; source: string; status: string }[]
+  issues: [string, string][]; pages: string[]; database_rows: number; duplicate: boolean; known: boolean
+  diameter_mm: number | null; formation_temperature: number | null
+  pvt_input: { text: string; temperature: number; source: string } | null
+}
+
 export const api = {
+  inspectResearchReport: (project: string, file: File, ocr: boolean) =>
+    request<ResearchReportReview>(`/api/projects/${encodeURIComponent(project)}/import/gdi-report/inspect?`
+      + new URLSearchParams({ name: file.name, ocr: String(ocr) }), { method: 'POST', body: file }),
+  applyResearchReport: (project: string, token: string, append: boolean) =>
+    request<{ project: Project; well: string; message: string }>(
+      `/api/projects/${encodeURIComponent(project)}/import/gdi-report/apply`, json('POST', { token, append })),
+
   importResearchFile: (project: string, file: File, fields: Record<string, string>) =>
-    request<{ project: Project; message: string; record: string }>(
+    request<{ project: Project; message: string; record: string; location: string }>(
       '/api/projects/' + encodeURIComponent(project) + '/import/research-file?' + new URLSearchParams({ name: file.name, ...fields }),
       { method: 'POST', body: file }),
 

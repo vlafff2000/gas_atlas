@@ -197,8 +197,8 @@ export function App() {
       <main className="workspace">
         {page?.startsWith('@help') ? (
           <HelpPage key={page} tab={page.slice(6)} />
-        ) : page === '@import' || page === '@import/pressure' ? (
-          <ImportPage key={page} project={project} onProject={updateProject} pressure={page === '@import/pressure'}
+        ) : page === '@import' || page === '@import/pressure' || page === '@import/research' ? (
+          <ImportPage key={page} project={project} onProject={updateProject} pressure={page === '@import/pressure'} researchFiles={page === '@import/research'}
                       onCreated={async id => { await loadProjects(); setProjectId(id) }} />
         ) : projects && projects.length === 0 ? (
           <NewProjectSteps onDemo={createDemo} onOpen={openProject} />
@@ -435,9 +435,9 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       const traceViews = ['trace', 'buildup', 'pressure_trace']
       const sameTrace = traceViews.includes(String(next.view)) && traceViews.includes(String(params.view))
       if (next.view !== params.view && next.well === params.well && !sameTrace)
-        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [], las_passes: [] }
+        next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.well !== params.well && next.research === params.research && next.view === params.view)
-        next = { ...next, research: '', gis_seasons: [], record: '', las_curves: [], las_passes: [] }
+        next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
     }
     for (const p of spec.params) {
@@ -546,12 +546,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       </div>
 
       <ChartKinds spec={spec} values={params} onChange={changeParams} />
-      {research && ['las', 'trace', 'buildup', 'pressure_trace'].includes(String(params.view)) &&
-        <ResearchImport key={String(params.view) + ':' + String(params.well)} project={project.id}
-          view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record) => {
-            onProject(updated)
-            setParams({ ...params, well, record: record || '', las_curves: [], las_passes: [] })
-          }} />}
+      {research && <ResearchImport key={project.id} project={project.id}
+        view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record, target, inputs) => {
+          onProject(updated)
+          setParams(old => old && { ...old, view: target, well, record, research: '', report: '', season: '', las_curves: [],
+            las_passes: [], ...inputs, ...(target === 'trace' ? { regime_mode: 'auto', trace_overlay: true } : {}) })
+        }} /> }
 
 
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}

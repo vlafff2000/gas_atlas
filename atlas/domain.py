@@ -24,6 +24,7 @@ class DatasetKind(str, Enum):
     """Вид набора данных. Значение — имя таблицы в проекте (parquet)."""
     PRODUCTION = 'production'            # отбор и закачка, суточные
     GDI_TRACE = 'gdi_trace'
+    GDI_REPORT = 'gdi_report'
     GIS_LAS = 'gis_las'
     GDI = 'gdi'                          # газодинамические исследования
     RESPONSE = 'response'                # реагирование контрольных горизонтов
@@ -65,6 +66,7 @@ LABELS = {
     DatasetKind.PRODUCTION: 'Отбор и закачка',
     DatasetKind.GDI: 'ГДИ',
     DatasetKind.GDI_TRACE: 'ГДИ: исходные временные ряды',
+    DatasetKind.GDI_REPORT: 'ГДИ: отчёты PDF',
     DatasetKind.GIS_LAS: 'ГИС: кривые LAS',
     DatasetKind.RESPONSE: 'Реагирование горизонтов',
     DatasetKind.OBJECT_PRESSURE: 'Давление объекта',
@@ -102,6 +104,7 @@ REQUIRED_COLUMNS: dict[DatasetKind, tuple[str, ...]] = {
     DatasetKind.PRODUCTION: ('well', 'date', 'q', 'kind'),
     DatasetKind.GDI: ('well', 'date', 'q', 'dp2'),
     DatasetKind.GDI_TRACE: ('well', 'date', 'record', 'pressure_bar'),
+    DatasetKind.GDI_REPORT: ('well', 'date', 'sha256', 'details'),
     DatasetKind.GIS_LAS: ('well', 'record', 'depth_m', 'curve', 'value'),
     DatasetKind.RESPONSE: ('well', 'date', 'horizon'),
     DatasetKind.OBJECT_PRESSURE: ('date',),

@@ -119,16 +119,40 @@ def las_channels(frame):
     return out
 
 
+def trace_data(raw):
+    prepared = raw.sort_values(['date', 'source_row'], kind='stable')
+    valid = prepared.dropna(subset=['date', 'pressure_bar'])
+    conflicts = valid.groupby('date').pressure_bar.nunique().loc[lambda n: n > 1].index
+    clean = valid[~valid.date.isin(conflicts)].drop_duplicates('date', keep='first').copy()
+    delta_t = clean.date.diff().dt.total_seconds()
+    typical = delta_t.median()
+    gaps = delta_t.gt(typical * 5) if pd.notna(typical) and typical > 0 else pd.Series(False, index=clean.index)
+    interrupted = conflicts.union(prepared.loc[prepared.pressure_bar.isna(), 'date'].dropna()).sort_values()
+    if len(interrupted) and len(clean) > 1:
+        left = interrupted.searchsorted(clean.date.iloc[:-1], side='right')
+        right = interrupted.searchsorted(clean.date.iloc[1:], side='left')
+        gaps.iloc[1:] |= right > left
+    return prepared, valid, conflicts, clean, gaps
+
+
+def pressure_series(name, clean, gaps):
+    x, y = [], []
+    for row, gap in zip(clean.itertuples(), gaps):
+        if gap:
+            x.append(row.date)
+            y.append(float('nan'))
+        x.append(row.date)
+        y.append(row.pressure_bar)
+    return Series(name, x, y, 'line', markers=len(y) < 70)
+
+
 def temporal(data, params):
     found = dict(records(data, D.GDI_TRACE, params['well']))
     raw = found.get(params['record'] or next(iter(found), ''))
     if raw is None:
         return Result(notes=[Note('Выберите исходную запись давления. Можно добавить замеры МТУ или ручные замеры.')])
     result = Result()
-    prepared = raw.sort_values(['date', 'source_row'], kind='stable')
-    valid = prepared.dropna(subset=['date', 'pressure_bar'])
-    conflicts = valid.groupby('date').pressure_bar.nunique().loc[lambda n: n > 1].index
-    clean = valid[~valid.date.isin(conflicts)].drop_duplicates('date', keep='first').copy()
+    prepared, valid, conflicts, clean, gaps = trace_data(raw)
     record = str(raw.record.iloc[0])
     location = TRACE_LOCATIONS[str(raw.location.iloc[0])]
     absolute = raw.reference.iloc[0] == 'absolute'
@@ -141,19 +165,10 @@ def temporal(data, params):
     ]
     if clean.empty:
         result.notes.append(Note('После проверки нет однозначных измерений. Проверьте таблицу источника.', level='warning'))
-    delta_t = clean.date.diff().dt.total_seconds()
-    typical = delta_t.median()
-    gaps = delta_t.gt(typical * 5) if pd.notna(typical) and typical > 0 else pd.Series(False, index=clean.index)
     repeated = clean.pressure_bar.eq(clean.pressure_bar.shift())
     repeats = repeated.groupby((~repeated).cumsum()).transform('sum').ge(5) & repeated
     result.summary += [Stat('Разрывы > 5 интервалов записи', str(int(gaps.sum()))),
                        Stat('Повторы давления в длинных сериях', str(int(repeats.sum())))]
-    # Сохраняем разрыв при конфликте или явном пропуске, даже если шаг регистрации был небольшим.
-    interrupted = conflicts.union(prepared.loc[prepared.pressure_bar.isna(), 'date'].dropna()).sort_values()
-    if len(interrupted) and len(clean) > 1:
-        left = interrupted.searchsorted(clean.date.iloc[:-1], side='right')
-        right = interrupted.searchsorted(clean.date.iloc[1:], side='left')
-        gaps.iloc[1:] |= right > left
     clock = ''
     if 'source_utc_offset' in raw and pd.notna(raw.source_utc_offset.iloc[0]):
         clock = f' В файле время прибора UTC{raw.source_utc_offset.iloc[0]}.'
@@ -172,14 +187,25 @@ def temporal(data, params):
     result.tables.append(Table('trace-source', 'Исходная запись давления', prepared, source_columns, collapsed=True))
     chart = Chart(f'trace-{record}', f'Место измерения: {location}', Axis('Время UTC', scale='time'),
                   Axis(f'Давление ({reference})', 'бар'))
-    x, y = [], []
-    for row, gap in zip(clean.itertuples(), gaps):
-        if gap:
-            x.append(row.date)
-            y.append(float('nan'))
-        x.append(row.date)
-        y.append(row.pressure_bar)
-    chart.series.append(Series('Исходные измерения', x, y, 'line', markers=len(y) < 70))
+    overlay = params['view'] == 'trace' and params.get('trace_overlay', True)
+    chart.series.append(pressure_series(f'{location} · {raw.file.iloc[0]}' if overlay else 'Исходные измерения', clean, gaps))
+    if overlay and not clean.empty:
+        start, end = clean.date.iloc[0], clean.date.iloc[-1]
+        different_reference = False
+        for other in found.values():
+            first = other.iloc[0]
+            if str(first.record) == record or str(first.well) != str(raw.well.iloc[0]):
+                continue
+            if other.date.min() > end or other.date.max() < start:
+                continue
+            if first.reference != raw.reference.iloc[0]:
+                different_reference = True
+                continue
+            _, _, _, points, breaks = trace_data(other)
+            if not points.empty and points.date.iloc[0] <= end and points.date.iloc[-1] >= start:
+                chart.series.append(pressure_series(f'{TRACE_LOCATIONS[str(first.location)]} · {first.file}', points, breaks))
+        if different_reference:
+            result.notes.append(Note('Записи с другим отсчётом давления доступны по отдельности в списке записей.'))
     if repeats.any():
         flagged = clean[repeats]
         chart.series.append(Series('Одинаковые показания подряд', flagged.date, flagged.pressure_bar, 'points',
