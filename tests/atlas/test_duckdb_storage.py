@@ -7,6 +7,7 @@ from starlette.testclient import TestClient
 
 from atlas.api import create_app
 from atlas.domain import DatasetKind, REQUIRED_COLUMNS
+from atlas.engine.core.import_rules import merge_import
 from atlas.engine.core import snapshot_tables as tables
 from atlas.engine.core.storage import Store
 from atlas.projects import Projects
@@ -34,6 +35,7 @@ def test_roundtrip_all_writable_datasets_and_arrow_types(tmp_path):
     for name in data:
         pd.testing.assert_frame_equal(data[name], loaded[name])
     assert tables.read_frame(snapshot, 'gdi', ['well', 'date']).columns.tolist() == ['well', 'date']
+    assert tables.read_graph_inputs(snapshot, 'gdi') == tables.legacy_graph_inputs(snapshot, 'gdi')
 
 
 def test_duckdb_copy_import_rollback_archive_and_project_results(tmp_path):
@@ -143,3 +145,65 @@ def test_precomputed_graphs_survive_restart_and_follow_project_revision(tmp_path
         assert not revised.get('prepared') and revised['revision'] > initial['revision']
         assert client.post('/api/modules/response/run', json=current).json()['prepared']
         assert not client.post('/api/modules/response/run', json={**current, 'thin': False}).json().get('prepared')
+
+
+def test_graph_cache_checks_changed_input_instead_of_entire_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setenv('GAS_ATLAS_STORAGE_ENGINE', 'duckdb')
+    projects = Projects(tmp_path)
+    store = projects.store
+    pid = projects.create_demo()
+    manifest, frames = store.load(pid)
+
+    with TestClient(create_app(projects)) as client:
+        def chart(module, wells=None, **options):
+            params = {'wells': wells} if wells is not None else {}
+            params.update(options)
+            response = client.post(f'/api/modules/{module}/run', json={'project': pid, 'params': params})
+            assert response.is_success, response.text
+            data = response.json()
+            assert data['charts']
+            return data
+
+        unchanged = chart('gdi', ['31'])
+        chart('gdi', ['45'])
+        archived = chart('gdi', ['45'], date_to='2025-12-31')
+        chart('gdi')
+        response_graph = chart('response', ['31'])
+
+        added = frames['gdi'][frames['gdi'].well == '45'].iloc[-3:].assign(date=pd.Timestamp('2026-12-01'))
+        frames, _, _ = merge_import(projects._raw_frames(pid, manifest), manifest['groups'], {'gdi': added}, 'new')
+        revision = store.commit(pid, frames)['revision']
+        repeated = chart('gdi', ['31'])
+        assert repeated['prepared'] and repeated['revision'] == revision
+        assert repeated['charts'] == unchanged['charts'] and repeated['tables'] == unchanged['tables']
+        assert not chart('gdi', ['45']).get('prepared')
+        archived_after_import = chart('gdi', ['45'], date_to='2025-12-31')
+        assert archived_after_import['prepared'] and archived_after_import['charts'] == archived['charts']
+        assert not chart('gdi').get('prepared')
+        reused_response = chart('response', ['31'])
+        assert reused_response['prepared'] and reused_response['charts'] == response_graph['charts']
+        warm = client.post(f'/api/projects/{pid}/graph-cache', json={
+            'views': [{'module': 'response', 'params': {'wells': ['31']}}]})
+        assert warm.is_success, warm.text
+        assert warm.json()['views'][0]['message'] == 'Уже готово'
+
+        # Исправление старого замера проверяется по значению, а не только по дате и числу строк.
+        index = frames['gdi'][frames['gdi'].well == '31'].index[-1]
+        frames['gdi'].loc[index, 'dp2'] *= 1.5
+        store.commit(pid, frames)
+        corrected = chart('gdi', ['31'])
+        assert not corrected.get('prepared') and corrected['charts'] != unchanged['charts']
+        assert chart('gdi', ['45'])['prepared']
+
+        frames['gdi'] = frames['gdi'].drop(index)
+        store.commit(pid, frames)
+        deleted = chart('gdi', ['31'])
+        assert not deleted.get('prepared') and deleted['charts'] != corrected['charts']
+        assert chart('gdi', ['45'])['prepared']
+
+        index = frames['response'][(frames['response'].well == '31') & frames['response'].pressure.notna()].index[0]
+        frames['response'].loc[index, 'pressure'] += 2
+        store.commit(pid, frames)
+        corrected_response = chart('response', ['31'])
+        assert not corrected_response.get('prepared') and corrected_response['charts'] != response_graph['charts']
+        assert chart('gdi', ['31'])['prepared']

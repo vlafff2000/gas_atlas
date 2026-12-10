@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
+from functools import lru_cache
 
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
 
 DUCK_FILE = 'tables.duckdb'
+WELL_STAMPS = frozenset({'gdi', 'ggh'})
 
 
 def duckdb_module():
@@ -59,11 +64,110 @@ def insert_arrow(db, name, arrow, *, create=False):
         db.unregister('_incoming')
 
 
+def arrow_stamp(arrow):
+    """Хеш схемы и значений в порядке строк. Словари категорий читаются как значения."""
+    digest = hashlib.sha256()
+    digest.update(arrow.schema.serialize())
+    arrow = arrow.combine_chunks()
+    for batch in arrow.to_batches(max_chunksize=65536):
+        arrays = []
+        rows = np.arange(len(batch), dtype=np.int32)
+        for col in batch.columns:
+            if pa.types.is_dictionary(col.type):
+                col = col.dictionary_decode()
+            # Буферы пропусков и вложенных значений могут различаться после чтения из DuckDB.
+            if col.null_count or pa.types.is_nested(col.type):
+                col = col.take(rows)
+            arrays.append(col)
+        canonical = pa.RecordBatch.from_arrays(arrays, names=batch.schema.names)
+        buffer = pa.BufferOutputStream()
+        with pa.ipc.new_stream(buffer, canonical.schema) as writer:
+            writer.write_batch(canonical)
+        digest.update(buffer.getvalue())
+    return digest.hexdigest()
+
+
+def graph_values(arrow):
+    # При импорте старые строки могут уже содержать _point_id. FrameCache вычисляет его заново.
+    if '_point_id' in arrow.column_names:
+        metadata = arrow.schema.pandas_metadata
+        arrow = arrow.drop(['_point_id'])
+        if metadata is not None:
+            metadata['columns'] = [col for col in metadata['columns'] if col['field_name'] != '_point_id']
+            arrow = arrow.replace_schema_metadata({**arrow.schema.metadata, b'pandas': json.dumps(metadata).encode()})
+    return arrow
+
+
+def graph_inputs(name, arrow, frame):
+    arrow = graph_values(arrow)
+    # FrameCache.catalog использует последнюю запись скважины из каждого набора.
+    groups = None
+    if {'well', 'group'} <= set(frame.columns):
+        columns = [field for field in ('well', 'group', 'subgroup') if field in frame]
+        latest = frame[columns].drop_duplicates('well', keep='last').sort_values('well', key=lambda values: values.astype(str))
+        groups = arrow_stamp(as_arrow(latest))
+    wells = {}
+    if name in WELL_STAMPS and 'well' in frame:
+        well_ids = frame.well.astype(str)
+        for well, rows in well_ids.groupby(well_ids, sort=False).indices.items():
+            wells[well] = arrow_stamp(arrow.take(rows))
+    return arrow_stamp(arrow), groups, wells
+
+
+def write_graph_inputs(db, name, arrow, frame):
+    stamp, groups, wells = graph_inputs(name, arrow, frame)
+    db.execute('INSERT INTO _atlas_graph_inputs_v1 VALUES (?, ?, ?, ?)', [name, stamp, groups, json.dumps(wells)])
+
+
+@lru_cache(maxsize=16)
+def graph_input_index(folder):
+    with connection(folder / DUCK_FILE, read_only=True) as db:
+        if db.execute("SELECT 1 FROM information_schema.tables WHERE table_name = '_atlas_graph_inputs_v1'").fetchone():
+            rows = db.execute('SELECT name, stamp, groups, wells FROM _atlas_graph_inputs_v1').fetchall()
+            return {name: (stamp, groups, json.loads(wells)) for name, stamp, groups, wells in rows}
+    return {}
+
+
+@lru_cache(maxsize=128)
+def legacy_graph_inputs(folder, name):
+    # Снимки прежних версий и перенесённые из Parquet проверяются по запросу.
+    with connection(folder / DUCK_FILE, read_only=True) as db:
+        arrow = duck_arrow(db, name)
+    return graph_inputs(name, arrow, arrow.to_pandas())
+
+
+def read_graph_inputs(folder, name):
+    saved = graph_input_index(folder).get(name)
+    return saved if saved is not None else legacy_graph_inputs(folder, name)
+
+
+@lru_cache(maxsize=256)
+def gdi_period_stamp(folder, wells, start, end):
+    """Те же границы по дате, что у экранной выборки ГДИ, включая обе крайние даты."""
+    with connection(folder / DUCK_FILE, read_only=True) as db:
+        schema = schema_for(db, 'gdi')
+        date = schema.field('date').type
+        if not (pa.types.is_date(date) or pa.types.is_timestamp(date) and date.tz is None):
+            return None
+        clauses, args = [], []
+        if wells:
+            parts = ', '.join('?' for _ in wells)
+            clauses.append(f'CAST(well AS VARCHAR) IN ({parts})')
+            args.extend(wells)
+        for bound, operator in ((start, '>='), (end, '<=')):
+            if bound:
+                clauses.append(f'date {operator} CAST(? AS TIMESTAMP)')
+                args.append(bound)
+        data = db.execute('SELECT * FROM gdi WHERE ' + ' AND '.join(clauses), args).fetch_arrow_table()
+    return arrow_stamp(graph_values(restore_schema(data, schema)))
+
+
 @contextlib.contextmanager
 def new_duck_snapshot(folder):
     with connection(folder / DUCK_FILE) as db:
         db.execute('BEGIN')
         db.execute('CREATE TABLE _atlas_schemas (name VARCHAR PRIMARY KEY, schema BLOB, rows BIGINT)')
+        db.execute('CREATE TABLE _atlas_graph_inputs_v1 (name VARCHAR PRIMARY KEY, stamp VARCHAR, groups VARCHAR, wells VARCHAR)')
         yield db
         db.execute('COMMIT')
         db.execute('CHECKPOINT')
@@ -76,6 +180,7 @@ def write_snapshot(folder, frames, engine):
                 arrow = as_arrow(frame)
                 insert_arrow(db, name, arrow, create=True)
                 db.execute('INSERT INTO _atlas_schemas VALUES (?, ?, ?)', [name, arrow.schema.serialize().to_pybytes(), len(frame)])
+                write_graph_inputs(db, name, arrow, frame)
     else:
         for name, frame in frames.items():
             pq.write_table(as_arrow(frame), folder / (name + '.parquet'), compression='zstd')
