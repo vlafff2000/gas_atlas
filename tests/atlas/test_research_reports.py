@@ -90,7 +90,7 @@ def test_mixed_formats_guide_user_to_specialized_import(tmp_path):
     with TestClient(create_app(Projects(tmp_path))) as client:
         for name, content in [('17', PDF), ('17уст.txt', 'ДатаВремя\tДавление\tТемпература\n'.encode('cp1251'))]:
             reply = client.post('/api/import/files', params={'name': name}, content=content)
-            assert reply.is_success and 'Отчёты и записи ГДИ' in reply.json()['error']
+            assert reply.is_success and 'Отчёты и записи ГИС и ГДИ' in reply.json()['error']
 
 
 def test_ocr_adapter_passes_layout_to_shared_parser(tmp_path, monkeypatch):

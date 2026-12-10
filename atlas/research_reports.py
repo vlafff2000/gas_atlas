@@ -48,6 +48,12 @@ def report_pages(path, force_ocr):
     if not force_ocr and has_title and scan.items and not scanned_page:
         return scan, pages, 'Текстовый слой PDF'
 
+    pages = ocr_mineru.read_ocr_pages(str(ocr_file(path, force_ocr)))
+    return reader.scan_pages(pages, path.name), pages, 'OCR MinerU'
+
+
+def ocr_file(path, force_ocr):
+    """Путь к локальному структурированному результату OCR."""
     try:
         from pxg_ocr import engine
         job = engine.start(str(path), ocr_mode='ocr' if force_ocr else 'auto')
@@ -65,8 +71,7 @@ def report_pages(path, force_ocr):
     extracted = next((name for name in files['files'] if name.endswith('_content_list.json')), '') or files['md']
     if not extracted:
         raise ParamError('OCR завершилось без таблиц или текста.')
-    pages = ocr_mineru.read_ocr_pages(str(job.dir / extracted))
-    return reader.scan_pages(pages, path.name), pages, 'OCR MinerU'
+    return job.dir / extracted
 
 
 def report_values(scan):

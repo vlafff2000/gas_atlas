@@ -84,27 +84,35 @@ def mode_audit(rows, excluded, coefficients):
              'Знак отклонения показывает направление разницы относительно ΔP² из БД.')
 
 
-def pdf_reports(data, well):
-    frame = data.raw.get(D.GDI_REPORT)
-    if frame is None:
-        return
-    if well:
-        frame = frame.loc[frame.well.astype(str).eq(well)]
-    for row in frame.sort_values('date', ascending=False, kind='stable').itertuples():
-        yield f'№ {row.well} · {row.date:%d.%m.%Y} · {row.file} [{row.sha256[:8]}]', row
+def documents(data, well):
+    entries = []
+    for kind, label in ((D.GDI_REPORT, ''), (D.GIS_REPORT, 'ГИС · ')):
+        frame = data.raw.get(kind)
+        if frame is None:
+            continue
+        if well:
+            frame = frame.loc[frame.well.astype(str).eq(well)]
+        for row in frame.itertuples():
+            key = f'{label}№ {row.well} · {row.date:%d.%m.%Y} · {row.file} [{row.sha256[:8]}]'
+            entries.append((key, row))
+    return sorted(entries, key=lambda item: item[1].date, reverse=True)
 
 
 def pdf_report(data, params):
-    found = dict(pdf_reports(data, params['well']))
+    found = dict(documents(data, params['well']))
     row = found.get(params['report'] or next(iter(found), ''))
     if row is None:
-        return Result(notes=[Note('Загрузите PDF-отчёт в блоке «Загрузить файлы исследования».')])
+        return Result(notes=[Note('Загрузите отчёт ГИС или ГДИ в блоке «Загрузить файлы исследования».')])
     details = json.loads(row.details)
-    result = Result(notes=[Note(f"{row.file} · скважина {row.well} · {details['started'].replace('T', ' ')} · {details['source']}. "
-                                'Сверка с проектом сохранена на момент импорта.')])
+    result = Result(notes=[Note(f"{row.file} · скважина {row.well} · {details['started'].replace('T', ' ')} · {details['source']}.")])
     for key, issue in details['issues']:
         result.notes.append(Note(f'{key} — {issue}', level='warning'))
+    if details.get('counts'):
+        result.tables.append(Table('research-report-counts', 'Подготовленные таблицы ГИС', pd.DataFrame(details['counts']), [
+            Column('label', 'Таблица'), Column('extracted', 'Распознано строк', kind='number'),
+            Column('added', 'Новых на момент предпросмотра', kind='number')]))
     if details['comparisons']:
+        result.notes.append(Note('Сверка с проектом сохранена на момент импорта.'))
         frame = pd.DataFrame(details['comparisons'])
         for key in ('report', 'project'):
             frame[key] = frame[key].map(lambda v: ', '.join('–'.join(map(str, pair)) for pair in v) if isinstance(v, list) else v)
@@ -131,11 +139,11 @@ class ResearchModule(Module):
     spec = ModuleSpec(
         id='research', title='Рабочее место ГИС и ГДИ', group='Исследования скважин', order=29,
         description='Реестр ГДИ, сверка интерпретации и планшет ГИС по данным выбранного проекта.',
-        optional=(D.GDI, D.GDI_TRACE, D.GDI_REPORT, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
+        optional=(D.GDI, D.GDI_TRACE, D.GDI_REPORT, D.GIS_REPORT, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
         save_label='Принять вариант ГДИ',
         params=(
             Param('view', 'Раздел', 'choice', 'gdi', chart_kind=True,
-                  options=(Option('gdi', 'Исследования ГДИ'), Option('reports', 'Отчёты PDF'), Option('gis', 'Планшет ГИС'),
+                  options=(Option('gdi', 'Исследования ГДИ'), Option('reports', 'Отчёты ГИС и ГДИ'), Option('gis', 'Планшет ГИС'),
                            Option('las', 'Кривые LAS'), Option('trace', 'Исходные записи давления'),
                            Option('buildup', 'КВД'), Option('pressure_trace', 'Пересчёт давления'))),
             Param('well', 'Скважина', 'choice', '', dynamic=True, depends=('view',), empty='Все скважины'),
@@ -265,7 +273,7 @@ class ResearchModule(Module):
         kind = (D.GIS_LAS if view == 'las' else D.GDI_TRACE if view in TRACE_VIEWS else
                 D.GIS_PACKS if view == 'gis' else D.GDI_REPORT if view == 'reports' else D.GDI)
         if name == 'report':
-            return ['', *(label for label, _ in pdf_reports(data, params['well']))]
+            return ['', *(label for label, _ in documents(data, params['well']))]
         if name == 'record':
             return ['', *(label for label, _ in signals.records(data, kind, params['well']))]
         if name == 'las_passes':
@@ -278,6 +286,8 @@ class ResearchModule(Module):
             frame = found.get(params['record'] or next(iter(found), ''))
             return frame.curve.unique().tolist() if frame is not None else []
         if name == 'well':
+            if view == 'reports':
+                return ['', *sorted({str(row.well) for _, row in documents(data, '')}, key=well_key)]
             frame = data.raw.get(kind)
             wells = sorted(frame.well.dropna().astype(str).unique(), key=well_key) if frame is not None else []
             return wells if params['view'] == 'gis' else ['', *wells]
