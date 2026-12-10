@@ -298,11 +298,13 @@ def create_app(projects: Projects | None = None) -> Starlette:
         if module.spec.id in graph_cache.MODULES:
             manifest = projects.manifest(pid)
             if manifest.get('storage_engine') == 'duckdb':
-                version, key = graph_cache.signature(module, manifest, raw_params, thin)
-                cache = graph_cache.GraphCache(projects.store.path(pid))
+                path = projects.store.path(pid)
+                version, key = graph_cache.signature(module, path, manifest, raw_params, thin)
+                cache = graph_cache.GraphCache(path)
                 saved = cache.read(key)
-                if saved is not None:
-                    return {**saved, 'prepared': True, 'elapsed_ms': round((time.perf_counter() - stamp) * 1000, 1)}, True
+                if saved is not None and projects.manifest(pid)['revision'] == manifest['revision']:
+                    return {**saved, 'revision': manifest['revision'], 'prepared': True,
+                            'elapsed_ms': round((time.perf_counter() - stamp) * 1000, 1)}, True
         (result, elapsed), _, data = compute(module, pid, raw_params, full=not thin)
         payload = {**result.to_json(thin=thin, defer=True), 'elapsed_ms': elapsed, 'revision': data.revision}
         stored = bool(cache and result.charts and data.revision == manifest['revision']
@@ -358,7 +360,9 @@ def create_app(projects: Projects | None = None) -> Starlette:
             try:
                 params = warm_params(module, pid, view.get('params'))
                 payload, stored = shown_view(module, pid, params, body.get('thin') is not False)
-                message = 'Сохранено' if stored else 'Нет графиков или вид не поместился в кэш'
+                message = 'Нет графиков или вид не поместился в кэш'
+                if stored:
+                    message = 'Уже готово' if payload.get('prepared') else 'Сохранено'
                 results.append(dict(module=mid, title=module.spec.title, charts=len(payload['charts']), stored=stored, message=message))
             except (ParamError, DataRangeError, MissingData) as exc:
                 results.append(dict(module=mid, title=module.spec.title, charts=0, stored=False, message=str(exc)))
