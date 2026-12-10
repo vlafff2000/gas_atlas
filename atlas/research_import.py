@@ -35,33 +35,112 @@ def numeric(series):
     return pd.to_numeric(series.astype(str).str.strip().str.replace(',', '.', regex=False), errors='coerce')
 
 
-def read_trace(name, content, origin, unit, reference, location):
-    """Таблица с временной колонкой и давлением. Источник и единицы задаются явно."""
-    if unit not in PRESSURE_TO_BAR or reference not in ('absolute', 'gauge') or location not in ('annulus', 'tubing', 'downhole', 'flowline'):
-        raise ParamError('Укажите единицу, тип давления и место измерения.')
+def recorder_rows(text):
+    """Текстовые выгрузки MU и регистраторов с колонками D:/M:/P:."""
+    lines = text.splitlines()
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is None:
+        return None
+    headers = [value.strip().lower() for value in lines[first].split('\t')]
+    if headers[:3] == ['датавремя', 'давление', 'температура']:
+        header = lines[first + 1:first + 5]
+        if (len(header) != 4 or header[0].strip().lower() != 'datetime\tp\tt'
+                or not header[1].lower().startswith('dmyhms\t')
+                or not header[2].lower().startswith('прибор\t')
+                or not header[3].lower().startswith('сер.\t')):
+            raise ParamError('В записи прибора ожидаются строки DateTime/P/T, единиц, прибора и серийного номера.')
+        units = header[1].lower().split('\t')
+        if len(units) < 3 or units[2].strip().replace('с', 'c') != '°c':
+            raise ParamError('В записи прибора температура должна быть в °C.')
+        start, pressure_unit = first + 5, units[1]
+        columns = ('time', 'pressure', 'temperature_c')
+    elif headers[:2] == ['d:дата', 'm:время'] and len(headers) >= 3 and headers[2].startswith('p:давление'):
+        start, pressure_unit = first + 1, headers[2].partition(',')[2]
+        columns = ('date_text', 'clock', 'pressure')
+    else:
+        return None
+
+    unit = {'кгс/см2': 'kgf/cm2', 'kgf/cm2': 'kgf/cm2', 'бар': 'bar', 'bar': 'bar',
+            'мпа': 'MPa', 'mpa': 'MPa'}.get(pressure_unit.replace('²', '2').replace(' ', ''))
+    if unit is None:
+        raise ParamError('В заголовке записи прибора не распознана единица давления. Ожидается кгс/см², бар или МПа.')
+    records = []
+    for line_no, line in enumerate(lines[start:], start + 1):
+        if not line.strip():
+            continue
+        fields = line.split('\t')
+        if any(value.strip() for value in fields[len(columns):]):
+            raise ParamError(f'В строке {line_no} записи прибора больше полей, чем в заголовке.')
+        records.append([line_no, *(fields + [''] * len(columns))[:len(columns)]])
+        if len(records) * len(columns) > MAX_CELLS:
+            raise ParamError('В таблице больше миллиона ячеек. Разделите запись на файлы.')
+    rows = pd.DataFrame(records, columns=['source_row', *columns])
+    if 'clock' in rows:
+        rows['time'] = rows.pop('date_text').str.strip() + ' ' + rows.pop('clock').str.strip()
+    return rows, unit
+
+
+def recorder_dates(time, offset):
+    """Преобразовать местные отметки времени прибора в UTC, сохранив доли секунды."""
+    offset = offset or '+00:00'
+    if not re.fullmatch(r'[+-](?:0[0-9]|1[0-4]):[0-5][0-9]', offset) or (offset[1:3] == '14' and offset[4:] != '00'):
+        raise ParamError('Укажите смещение времени прибора относительно UTC, например +03:00.')
+    normalized = time.str.strip().str.replace(r'(\d{2}:\d{2}:\d{2})[:,](\d+)$', r'\1.\2', regex=True)
+    date = pd.Series(pd.NaT, index=time.index, dtype='datetime64[ns, UTC]')
+    for year in ('%Y', '%y'):
+        for fraction in ('', '.%f'):
+            missing = date.isna()
+            date.loc[missing] = pd.to_datetime(normalized[missing] + offset, utc=True, errors='coerce',
+                                              format=f'%d.%m.{year} %H:%M:%S{fraction}%z')
+    return date
+
+
+def trace_location(name):
+    tokens = re.findall(r'(?<![а-я])(?:затр(?:уб[а-я]*)?|уст(?:ь[а-я]*)?|нкт)(?![а-я])', Path(name).stem.lower())
+    locations = {'annulus' if token.startswith('затр') else 'tubing' for token in tokens}
+    return next(iter(locations)) if len(locations) == 1 else None
+
+
+def read_trace(name, content, origin, unit, reference, location, utc_offset=None):
+    """Таблица давления или исходная текстовая выгрузка прибора."""
+    suffix = Path(name).suffix.lower()
+    native = None
+    if location in (None, '', 'auto'):
+        location = trace_location(name)
+    if reference not in ('absolute', 'gauge') or location not in ('annulus', 'tubing', 'downhole', 'flowline'):
+        raise ParamError('Укажите отсчёт давления и место измерения. По имени файла распознаются «уст», «НКТ» и «затр».')
     try:
-        if Path(name).suffix.lower() in ('.xls', '.xlsx'):
-            if Path(name).suffix.lower() == '.xlsx':
+        if suffix in ('.xls', '.xlsx'):
+            if suffix == '.xlsx':
                 with ZipFile(io.BytesIO(content)) as archive:
                     if sum(item.file_size for item in archive.infolist()) > 128 * 1024**2:
                         raise ParamError('Распакованная книга превышает 128 МиБ. Разделите запись.')
             rows = pd.read_excel(io.BytesIO(content), nrows=MAX_CELLS + 1)
-        elif Path(name).suffix.lower() in ('.txt', '.csv', '.tsv'):
-            rows = pd.read_csv(io.StringIO(read_text(content)), sep=None, engine='python', nrows=MAX_CELLS + 1)
+        elif suffix in ('.txt', '.csv', '.tsv'):
+            content_text = read_text(content)
+            native = recorder_rows(content_text)
+            if native is None:
+                rows = pd.read_csv(io.StringIO(content_text), sep=None, engine='python', nrows=MAX_CELLS + 1)
+            else:
+                rows, unit = native
         else:
             raise ParamError('Поддерживаются CSV, TXT, TSV, XLS, XLSX.')
     except ParamError:
         raise
     except (ValueError, ImportError, OSError, BadZipFile) as exc:
         raise ParamError(f'Таблица не прочитана: {exc}') from exc
-    if rows.size > MAX_CELLS:
+    if unit not in PRESSURE_TO_BAR:
+        raise ParamError('Укажите единицу давления.')
+    if native is None and rows.size > MAX_CELLS:
         raise ParamError('В таблице больше миллиона ячеек. Разделите запись на файлы.')
     rows.columns = [str(x).strip().lower() for x in rows]
     if rows.columns.duplicated().any():
         raise ParamError('В таблице повторяются названия колонок.')
     if 'pressure' not in rows or not ({'elapsed_s', 'time'} & set(rows)):
         raise ParamError('Нужны колонки pressure и time (дата и время) либо elapsed_s (секунды от начала).')
-    if 'elapsed_s' in rows:
+    if native is not None:
+        date = recorder_dates(rows['time'], utc_offset)
+    elif 'elapsed_s' in rows:
         try:
             start = pd.to_datetime(origin, format='ISO8601', utc=True)
         except (ValueError, TypeError) as exc:
@@ -73,9 +152,9 @@ def read_trace(name, content, origin, unit, reference, location):
     else:
         date = pd.to_datetime(rows['time'].astype(str), format='mixed', dayfirst=True, errors='coerce', utc=True)
     pressure = numeric(rows['pressure'])
-    if not date.notna().any() or not np.isfinite(pressure).any():
+    if not (date.notna() & np.isfinite(pressure)).any():
         raise ParamError('В записи нет читаемого времени или давления.')
-    frame = pd.DataFrame({'source_row': np.arange(len(rows)) + 2, 'date': date.dt.tz_convert(None),
+    frame = pd.DataFrame({'source_row': rows['source_row'] if native is not None else np.arange(len(rows)) + 2, 'date': date.dt.tz_convert(None),
                           'pressure_original': rows['pressure'].astype(str),
                           'time_original': rows['elapsed_s' if 'elapsed_s' in rows else 'time'].astype(str),
                           'pressure_bar': pressure.where(np.isfinite(pressure)) * PRESSURE_TO_BAR[unit],
@@ -87,6 +166,8 @@ def read_trace(name, content, origin, unit, reference, location):
     if 'regime' in rows:
         frame['regime'] = rows['regime'].fillna('').astype(str).str.strip()
 
+    if native is not None:
+        frame['source_utc_offset'] = utc_offset or '+00:00'
     return frame
 
 
@@ -165,10 +246,15 @@ def import_file(projects, pid, query, content):
         frame, kind = read_las(content), D.GIS_LAS
     else:
         frame = read_trace(name, content, query.get('origin') or None, query.get('unit'),
-                           query.get('reference'), query.get('location'))
+                           query.get('reference'), query.get('location'), query.get('utc_offset'))
         kind = D.GDI_TRACE
     fingerprint = hashlib.sha256(content).hexdigest()
-    metadata = [fingerprint, well, *(query.get(k, '') for k in ('origin', 'unit', 'reference', 'location'))] if kind == D.GDI_TRACE else [fingerprint, well]
+    metadata = [fingerprint, well]
+    if kind == D.GDI_TRACE:
+        if 'source_utc_offset' in frame:
+            metadata.extend(frame.iloc[0][['source_utc_offset', 'pressure_unit', 'reference', 'location']])
+        else:
+            metadata.extend(query.get(k, '') for k in ('origin', 'unit', 'reference', 'location'))
     run = hashlib.sha256(repr(metadata).encode()).hexdigest()[:16]
     manifest, frames = projects.store.load(pid)
     existing = frames.get(kind.value)
