@@ -84,6 +84,44 @@ def mode_audit(rows, excluded, coefficients):
              'Знак отклонения показывает направление разницы относительно ΔP² из БД.')
 
 
+def pdf_reports(data, well):
+    frame = data.raw.get(D.GDI_REPORT)
+    if frame is None:
+        return
+    if well:
+        frame = frame.loc[frame.well.astype(str).eq(well)]
+    for row in frame.sort_values('date', ascending=False, kind='stable').itertuples():
+        yield f'№ {row.well} · {row.date:%d.%m.%Y} · {row.file} [{row.sha256[:8]}]', row
+
+
+def pdf_report(data, params):
+    found = dict(pdf_reports(data, params['well']))
+    row = found.get(params['report'] or next(iter(found), ''))
+    if row is None:
+        return Result(notes=[Note('Загрузите PDF-отчёт в блоке «Загрузить файлы исследования».')])
+    details = json.loads(row.details)
+    result = Result(notes=[Note(f"{row.file} · скважина {row.well} · {details['started'].replace('T', ' ')} · {details['source']}. "
+                                'Сверка с проектом сохранена на момент импорта.')])
+    for key, issue in details['issues']:
+        result.notes.append(Note(f'{key} — {issue}', level='warning'))
+    if details['comparisons']:
+        frame = pd.DataFrame(details['comparisons'])
+        for key in ('report', 'project'):
+            frame[key] = frame[key].map(lambda v: ', '.join('–'.join(map(str, pair)) for pair in v) if isinstance(v, list) else v)
+        result.tables.append(Table('research-report-comparison', 'Сверка с проектом', frame, [
+            Column('parameter', 'Параметр'), Column('report', 'По отчёту'), Column('project', 'По проекту'),
+            Column('unit', 'Единица'), Column('source', 'Источник'), Column('status', 'Результат')]))
+    if details['fields']:
+        result.tables.append(Table('research-report-values', 'Распознанные таблицы', pd.DataFrame(details['fields']), [
+            Column('section', 'Раздел'), Column('label', 'Параметр'), Column('row', 'Строка или режим'),
+            Column('unit', 'Единица'), Column('value', 'Значение'), Column('method', 'Метод')]))
+    if details['pages']:
+        result.tables.append(Table('research-report-text', 'Распознанный текст по страницам',
+                                   pd.DataFrame({'page': range(1, len(details['pages']) + 1), 'text': details['pages']}),
+                                   [Column('page', 'Страница', kind='number'), Column('text', 'Текст')], collapsed=True))
+    return result
+
+
 TRACE_VIEWS = ['trace', 'buildup', 'pressure_trace']
 SIGNAL_VIEWS = [*TRACE_VIEWS, 'las']
 
@@ -93,11 +131,11 @@ class ResearchModule(Module):
     spec = ModuleSpec(
         id='research', title='Рабочее место ГИС и ГДИ', group='Исследования скважин', order=29,
         description='Реестр ГДИ, сверка интерпретации и планшет ГИС по данным выбранного проекта.',
-        optional=(D.GDI, D.GDI_TRACE, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
+        optional=(D.GDI, D.GDI_TRACE, D.GDI_REPORT, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
         save_label='Принять вариант ГДИ',
         params=(
             Param('view', 'Раздел', 'choice', 'gdi', chart_kind=True,
-                  options=(Option('gdi', 'Исследования ГДИ'), Option('gis', 'Планшет ГИС'),
+                  options=(Option('gdi', 'Исследования ГДИ'), Option('reports', 'Отчёты PDF'), Option('gis', 'Планшет ГИС'),
                            Option('las', 'Кривые LAS'), Option('trace', 'Исходные записи давления'),
                            Option('buildup', 'КВД'), Option('pressure_trace', 'Пересчёт давления'))),
             Param('well', 'Скважина', 'choice', '', dynamic=True, depends=('view',), empty='Все скважины'),
@@ -111,6 +149,10 @@ class ResearchModule(Module):
                   section='Совмещение LAS', show_if={'view': 'las'}),
             Param('las_from', 'Глубина от, м', 'text', '', section='Совмещение LAS', show_if={'view': 'las'}),
             Param('las_to', 'Глубина до, м', 'text', '', section='Совмещение LAS', show_if={'view': 'las'}),
+            Param('trace_overlay', 'Совместить записи давления за тот же период', 'boolean', True,
+                  show_if={'view': 'trace'}, help='Другие записи той же скважины с общим временем и одинаковым отсчётом давления.'),
+            Param('report', 'Отчёт', 'choice', '', dynamic=True, depends=('well',),
+                  show_if={'view': 'reports'}, empty='Последний отчёт'),
             Param('regime_mode', 'Разметка режимов', 'choice', 'file', section='Разметка', show_if={'view': 'trace'},
                   options=(Option('file', 'Метки из файла'), Option('auto', 'Предложить границы'),
                            Option('manual', 'Задать интервалы вручную'))),
@@ -221,7 +263,9 @@ class ResearchModule(Module):
     def options(self, name, data, params):
         view = params['view']
         kind = (D.GIS_LAS if view == 'las' else D.GDI_TRACE if view in TRACE_VIEWS else
-                D.GIS_PACKS if view == 'gis' else D.GDI)
+                D.GIS_PACKS if view == 'gis' else D.GDI_REPORT if view == 'reports' else D.GDI)
+        if name == 'report':
+            return ['', *(label for label, _ in pdf_reports(data, params['well']))]
         if name == 'record':
             return ['', *(label for label, _ in signals.records(data, kind, params['well']))]
         if name == 'las_passes':
@@ -256,6 +300,8 @@ class ResearchModule(Module):
     def run(self, data, params):
         if params['view'] == 'las':
             return signals.las(data, params)
+        if params['view'] == 'reports':
+            return pdf_report(data, params)
         if params['view'] in TRACE_VIEWS:
             return signals.temporal(data, params)
         if params['view'] == 'gis':
@@ -267,7 +313,7 @@ class ResearchModule(Module):
         result = Result()
         raw = data.raw.get(D.GDI)
         if raw is None or raw.empty:
-            result.notes.append(Note('В проекте нет ГДИ. Загрузите исследования через «Импорт данных».'))
+            result.notes.append(Note('В проекте нет ГДИ. Загрузите PDF в блоке «Загрузить файлы исследования» или готовую таблицу через «Импорт данных».'))
             return result
         entries = list(studies(raw, params))
         rows = []

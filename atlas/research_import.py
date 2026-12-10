@@ -35,6 +35,16 @@ def numeric(series):
     return pd.to_numeric(series.astype(str).str.strip().str.replace(',', '.', regex=False), errors='coerce')
 
 
+def recorder_format(text):
+    first = next((line for line in text.splitlines() if line.strip()), '')
+    headers = [value.strip().lower() for value in first.split('\t')]
+    if headers[:3] == ['датавремя', 'давление', 'температура']:
+        return 'mu'
+    if headers[:2] == ['d:дата', 'm:время'] and len(headers) >= 3 and headers[2].startswith('p:давление'):
+        return 'dmp'
+    return None
+
+
 def recorder_rows(text):
     """Текстовые выгрузки MU и регистраторов с колонками D:/M:/P:."""
     lines = text.splitlines()
@@ -42,7 +52,8 @@ def recorder_rows(text):
     if first is None:
         return None
     headers = [value.strip().lower() for value in lines[first].split('\t')]
-    if headers[:3] == ['датавремя', 'давление', 'температура']:
+    form = recorder_format(lines[first])
+    if form == 'mu':
         header = lines[first + 1:first + 5]
         if (len(header) != 4 or header[0].strip().lower() != 'datetime\tp\tt'
                 or not header[1].lower().startswith('dmyhms\t')
@@ -54,7 +65,7 @@ def recorder_rows(text):
             raise ParamError('В записи прибора температура должна быть в °C.')
         start, pressure_unit = first + 5, units[1]
         columns = ('time', 'pressure', 'temperature_c')
-    elif headers[:2] == ['d:дата', 'm:время'] and len(headers) >= 3 and headers[2].startswith('p:давление'):
+    elif form == 'dmp':
         start, pressure_unit = first + 1, headers[2].partition(',')[2]
         columns = ('date_text', 'clock', 'pressure')
     else:
@@ -258,10 +269,11 @@ def import_file(projects, pid, query, content):
     run = hashlib.sha256(repr(metadata).encode()).hexdigest()[:16]
     manifest, frames = projects.store.load(pid)
     existing = frames.get(kind.value)
+    location = frame.location.iloc[0] if kind == D.GDI_TRACE else ''
     if existing is not None and existing['record'].eq(run).any():
         filename = existing.loc[existing['record'].eq(run), 'file'].iloc[0]
         return {'project': projects.summary(manifest), 'message': 'Эта запись уже есть в проекте.',
-                'record': record_label(well, filename, run)}
+                'record': record_label(well, filename, run), 'location': location}
     frame = frame.assign(well=well, record=run, file=name, sha256=fingerprint)
     frames[kind.value] = pd.concat([existing, frame], ignore_index=True) if existing is not None else frame
     with TemporaryDirectory() as temporary:
@@ -276,4 +288,4 @@ def import_file(projects, pid, query, content):
             raise Conflict('Проект изменился во время импорта. Повторите загрузку.') from exc
         raise
     return {'project': projects.summary(saved), 'message': f'Запись сохранена. Строк: {len(frame)}.',
-            'record': record_label(well, name, run)}
+            'record': record_label(well, name, run), 'location': location}

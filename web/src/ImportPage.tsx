@@ -15,6 +15,7 @@ import { TableDock } from './TableDock'
 import './import.css'
 import { BaseModel } from './BaseModel'
 import { FolderSources } from './FolderSources'
+import { ResearchImport } from './ResearchImport'
 
 const ACCEPT = 'xlsx xls xlsm ods csv tsv txt dat docx'
 const ENCODINGS = [['auto', 'Автоопределение'], ['utf-8-sig', 'utf-8-sig'], ['cp1251', 'cp1251'], ['utf-16', 'utf-16'],
@@ -72,11 +73,12 @@ interface Props {
   onCreated: (id: string) => Promise<void>
   /** Открыть сразу подраздел «Данные давлений» (адрес `#/@import/pressure`, ссылка со страницы кроссплота). */
   pressure?: boolean
+  researchFiles?: boolean
 }
 
-export function ImportPage({ project, onProject, onCreated, pressure }: Props) {
+export function ImportPage({ project, onProject, onCreated, pressure, researchFiles }: Props) {
   const [options, setOptions] = useState<ImportOptions | null>(null)
-  const [tab, setTab] = useState<'tables' | 'pressure'>(pressure ? 'pressure' : 'tables')
+  const [tab, setTab] = useState<'tables' | 'pressure' | 'research'>(pressure ? 'pressure' : researchFiles ? 'research' : 'tables')
   const [failure, setFailure] = useState('')
   useEffect(() => { importApi.options().then(setOptions).catch(e => setFailure((e as Error).message)) }, [])
 
@@ -85,7 +87,7 @@ export function ImportPage({ project, onProject, onCreated, pressure }: Props) {
       <header className="module-title">
         <div>
           <h1>Импорт данных</h1>
-          <p className="lede">Простой режим: перетащите все файлы сразу. Подробный: настройка шапки и колонок каждого листа.
+          <p className="lede">PDF и записи приборов загрузите во вкладке <a href="#/@import/research">«Отчёты и записи ГДИ»</a>. Простой режим: перетащите все файлы сразу. Подробный: настройка шапки и колонок каждого листа.
             ЭЛПРО, учёт газа, ГИС, положение скважин, замеры воды и ГГХ распознаются сами и идут в той же проверке и той же загрузке, как и книги давлений для кроссплота. Вкладка «Давления: тонкая настройка» нужна только чтобы вручную уточнить роли листов и сценарии.
             Какие колонки и форматы нужны — в <a href={tab === 'pressure' ? '#/@help/pressure' : '#/@help'}>справке по форматам данных</a>.</p>
         </div>
@@ -99,6 +101,7 @@ export function ImportPage({ project, onProject, onCreated, pressure }: Props) {
         <>
           <div className="tabs" role="tablist">
             <button type="button" role="tab" aria-selected={tab === 'tables'} onClick={() => setTab('tables')}>Таблицы исследований, эксплуатации и ГГХ</button>
+            <button type="button" role="tab" aria-selected={tab === 'research'} onClick={() => setTab('research')}>Отчёты и записи ГДИ</button>
             <button type="button" role="tab" aria-selected={tab === 'pressure'} onClick={() => setTab('pressure')}>Давления: тонкая настройка листов и сценариев</button>
           </div>
           {project.demo && <div className="note warning">Это демонстрационный проект. Для рабочих файлов создайте отдельный проект.</div>}
@@ -108,7 +111,9 @@ export function ImportPage({ project, onProject, onCreated, pressure }: Props) {
                 <TablesImport key={project.id} project={project} options={options} onProject={onProject} />
               </>
             )
-            : <PressureImport key={project.id} project={project} options={options} onProject={onProject} />}
+            : tab === 'research'
+              ? <ResearchImport key={project.id} project={project.id} view="import" well="" onProject={onProject} />
+              : <PressureImport key={project.id} project={project} options={options} onProject={onProject} />}
         </>
       )}
     </>

@@ -139,7 +139,7 @@ class Store:
                 snap=uuid.uuid4().hex; dest=self.path(pid)/'snapshots'/snap; dest.mkdir()
                 try:
                     for name,frame in frames.items():
-                        if name not in ('production','gdi','response','object_pressure','operations','water','bottom','construction','pressure_match','plan','ggh','water_factor','annulus','elpro','gas_db','well_geo','gis_packs','gis_observations','gis_intervals','gis_thermobaric','gis_filling','gis_annotations','krs_works','krs_priority','krs_plan','gdi_program','gdi_sand','pressure_survey','gdi_trace','gis_las'): raise ValueError('Неизвестный модуль')
+                        if name not in ('production','gdi','response','object_pressure','operations','water','bottom','construction','pressure_match','plan','ggh','water_factor','annulus','elpro','gas_db','well_geo','gis_packs','gis_observations','gis_intervals','gis_thermobaric','gis_filling','gis_annotations','krs_works','krs_priority','krs_plan','gdi_program','gdi_sand','pressure_survey','gdi_trace','gdi_report','gis_las'): raise ValueError('Неизвестный модуль')
                     tables.write_snapshot(dest, frames, m.get('storage_engine', 'parquet'))
                 except Exception:
                     shutil.rmtree(dest); raise
@@ -231,10 +231,11 @@ class Store:
             if not isinstance(m.get('settings'),dict) or not isinstance(m.get('groups'),dict): raise ValueError('Некорректный манифест')
             data={}
             for name in m.get('tables',{}):
-                if name not in ('production','gdi','response','object_pressure','operations','water','bottom','construction','pressure_match','plan','ggh','water_factor','elpro','gas_db','well_geo','gis_packs','gis_observations','gis_intervals','gis_thermobaric','gis_filling','gis_annotations','krs_works','krs_priority','krs_plan','gdi_program','gdi_sand','pressure_survey','gdi_trace','gis_las'): raise ValueError('Неизвестный модуль в архиве')
+                if name not in ('production','gdi','response','object_pressure','operations','water','bottom','construction','pressure_match','plan','ggh','water_factor','elpro','gas_db','well_geo','gis_packs','gis_observations','gis_intervals','gis_thermobaric','gis_filling','gis_annotations','krs_works','krs_priority','krs_plan','gdi_program','gdi_sand','pressure_survey','gdi_trace','gdi_report','gis_las'): raise ValueError('Неизвестный модуль в архиве')
                 df=pd.read_parquet(io.BytesIO(z.read('data/'+name+'.parquet')))
                 req={'production':{'well','date','q','kind'},'gdi':{'well','date','q','dp2'},'response':{'well','date','horizon','level'},'object_pressure':{'date','pressure'},'operations':{'well','date','kind','work_hours'},'water':{'well','date','water_flag','water_rate'},'bottom':{'well','date','bottom_m'},'construction':{'well','date','element','top_m','bottom_m'},'pressure_match':{'well','date','fact','model','object','scenario','fond'},'plan':{'group','date','plan_volume','kind'},'ggh':{'well','date','horizon','hc','gas'},'water_factor':{'date','gas_in_place'},'elpro':{'well','date','q','kind'},'gas_db':{'date','kind','gas'},'well_geo':{'well'},'annulus':{'well','date','q','p'},'gis_packs':{'well','date','pack'},'gis_observations':{'well','date'},'gis_intervals':{'well','date','pack','from_m','to_m'},'gis_thermobaric':{'well','date','depth_m','pressure_kgs'},'gis_filling':{'well','date','fill'},'gis_annotations':{'well','date','kind','text'},'krs_works':{'well','year'},'krs_priority':{'well'},'krs_plan':{'well','year'},'gdi_program':{'well','season'},'gdi_sand':{'well','dp_annulus','q'},'pressure_survey':{'well','date'},
                      'gdi_trace': {'well','date','record','file','source_row','time_original','pressure_original','pressure_bar','location','reference','pressure_unit'},
+                     'gdi_report': {'well','date','file','sha256','original','details'},
                      'gis_las': {'well','record','file','sample','curve','unit','depth_m','value'}}[name]
                 if not req<=set(df): raise ValueError('Неполные данные в архиве')
                 data[name]=df
