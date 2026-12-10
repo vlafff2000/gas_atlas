@@ -540,7 +540,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         {groupNames.length > 1 && <GroupColorsButton groups={groupNames} onChange={() => params && run(params)} />}
         {status.kind === 'running' && <span className="pulse">Считаю…</span>}
         {status.kind === 'running' && <button type="button" className="quiet small" onClick={() => { controller.current?.abort(); setStatus({ kind: 'idle' }) }} title="Остановить расчёт; прежний результат останется на экране">Остановить</button>}
-        {status.kind === 'done' && result && <span className="muted">Расчет {Math.round(result.elapsed_ms)} мс</span>}
+        {status.kind === 'done' && result && <span className="muted">{result.prepared ? 'Готовый расчёт' : 'Расчёт'} · {Math.round(result.elapsed_ms)} мс</span>}
         {changed && <button type="button" className="quiet" onClick={reset}>Сбросить параметры</button>}
         {!spec.auto_run && <button type="button" className="primary" onClick={() => run(params)}>Рассчитать</button>}
       </div>

@@ -82,3 +82,64 @@ def test_duckdb_copy_import_rollback_archive_and_project_results(tmp_path):
         legacy = store.restore(archive, engine='parquet')
         assert store.manifest(legacy)['storage_engine'] == 'parquet'
         pd.testing.assert_frame_equal(store.load(legacy)[1]['gdi'], old_frames['gdi'])
+
+
+def test_migration_in_place_checks_rows_and_retains_previous_snapshot(tmp_path, monkeypatch):
+    projects = Projects(tmp_path)
+    store = projects.store
+    pid = store.create('Прежний проект', engine='parquet')
+    original = tmp_path / 'gdi.pdf'
+    original.write_bytes(b'%PDF-fixture')
+    kept = store.keep_original(pid, original)
+    data = {'well_geo': pd.DataFrame({'well': ['17', '19', None], 'group': pd.Categorical(['Группа', None, 'Отбор']),
+                                    'start': pd.date_range('2026', periods=3, freq='ns', tz='Europe/Moscow')}),
+            'response': pd.DataFrame({'well': pd.Series(dtype=str), 'date': pd.Series(dtype='datetime64[ns]')})}
+    old = store.commit(pid, data, groups={'17': {'group': 'ГСП 1'}}, imports=[kept])
+    dest = store.path(pid)
+    with TestClient(create_app(projects)) as client:
+        path = f'/api/projects/{pid}/storage/duckdb'
+        assert client.post(path, json={'revision': old['revision'] - 1}).status_code == 409
+        with monkeypatch.context() as context:
+            def failed(*args):
+                raise ValueError('Контрольная ошибка проверки')
+            context.setattr(tables, 'validate_copy', failed)
+            assert client.post(path, json={'revision': old['revision']}).status_code == 400
+            assert store.manifest(pid) == old
+            assert len(list((dest/'snapshots').iterdir())) == 1
+        migrated = client.post(path, json={'revision': old['revision']})
+        assert migrated.is_success, migrated.text
+        assert migrated.json()['id'] == pid and migrated.json()['storage_engine'] == 'duckdb'
+        after, loaded = store.load(pid)
+        assert after['groups'] == old['groups'] and after['imports'] == old['imports']
+        assert after['settings'] == old['settings']
+        for name in data:
+            pd.testing.assert_frame_equal(data[name], loaded[name])
+        assert (dest/'originals'/kept['file']).read_bytes() == original.read_bytes()
+        assert (dest/'snapshots'/old['snapshot']/'well_geo.parquet').exists()
+        assert client.post(path, json={'revision': old['revision']}).json()['revision'] == after['revision']
+    assert store.manifest(store.create('Новый проект', engine='duckdb'))['storage_engine'] == 'duckdb'
+
+
+def test_precomputed_graphs_survive_restart_and_follow_project_revision(tmp_path, monkeypatch):
+    monkeypatch.setenv('GAS_ATLAS_STORAGE_ENGINE', 'duckdb')
+    projects = Projects(tmp_path)
+    pid = projects.create_demo()
+    assert projects.manifest(pid)['storage_engine'] == 'duckdb'
+    params = {'wells': ['31'], 'view': 'combined', 'split': 'well'}
+    current = {'project': pid, 'params': params}
+    with TestClient(create_app(projects)) as client:
+        warm = client.post(f'/api/projects/{pid}/graph-cache', json={'views': [{'module': 'response', 'params': params}]})
+        assert warm.is_success, warm.text
+        assert warm.json()['views'][0]['stored'] and warm.json()['views'][0]['charts']
+        initial = client.post('/api/modules/response/run', json=current).json()
+        assert initial['prepared']
+    with TestClient(create_app(Projects(tmp_path))) as client:
+        repeated = client.post('/api/modules/response/run', json=current).json()
+        assert repeated['prepared']
+        assert initial['charts'] == repeated['charts']
+        assert initial['tables'] == repeated['tables']
+        projects.update_settings(pid, {'response_auto_outliers': False})
+        revised = client.post('/api/modules/response/run', json=current).json()
+        assert not revised.get('prepared') and revised['revision'] > initial['revision']
+        assert client.post('/api/modules/response/run', json=current).json()['prepared']
+        assert not client.post('/api/modules/response/run', json={**current, 'thin': False}).json().get('prepared')

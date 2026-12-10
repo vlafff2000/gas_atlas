@@ -26,7 +26,7 @@ from . import second_window
 from . import api_builder, api_corrected, api_export, api_projects, export_any, export_charts, group_colors, group_paint, legend_empty
 from .contract import DataRangeError, MissingData, ParamError, Result, _chart_json, _series_json, _table_json
 from .domain import DatasetKind
-from . import resources, balance_bridge
+from . import resources, balance_bridge, graph_cache
 from .projects import Conflict, Projects
 
 log = logging.getLogger(__name__)
@@ -291,11 +291,78 @@ def create_app(projects: Projects | None = None) -> Starlette:
         return module.catalog(data)
 
     # --- расчёт и экспорт ---
+    def shown_view(module, pid, raw_params, thin):
+        cache = key = version = None
+        manifest = None
+        stamp = time.perf_counter()
+        if module.spec.id in graph_cache.MODULES:
+            manifest = projects.manifest(pid)
+            if manifest.get('storage_engine') == 'duckdb':
+                version, key = graph_cache.signature(module, manifest, raw_params, thin)
+                cache = graph_cache.GraphCache(projects.store.path(pid))
+                saved = cache.read(key)
+                if saved is not None:
+                    return {**saved, 'prepared': True, 'elapsed_ms': round((time.perf_counter() - stamp) * 1000, 1)}, True
+        (result, elapsed), _, data = compute(module, pid, raw_params, full=not thin)
+        payload = {**result.to_json(thin=thin, defer=True), 'elapsed_ms': elapsed, 'revision': data.revision}
+        stored = bool(cache and result.charts and data.revision == manifest['revision']
+                      and projects.manifest(pid)['revision'] == data.revision and cache.write(version, key, payload))
+        return payload, stored
+
     def run(request, body):
-        module = module_of(request)
-        thin = body.get('thin') is not False       # настройка «Прореживать точки» выключена — все точки
-        (result, elapsed), _, data = compute(module, body.get('project'), body.get('params'), full=not thin)
-        return {**result.to_json(thin=thin, defer=True), 'elapsed_ms': elapsed, 'revision': data.revision}
+        # «Все точки» и экранное представление хранятся отдельно. Экспорт по-прежнему получает полный набор.
+        return shown_view(module_of(request), body.get('project'), body.get('params'), body.get('thin') is not False)[0]
+
+    def graph_cache_options(request, body):
+        m = projects.manifest(request.path_params['pid'])
+        return [{'id': mod.spec.id, 'title': mod.spec.title} for mod in registry.modules().values()
+                if mod.spec.id in graph_cache.MODULES
+                and all(m.get('tables', {}).get(kind.value) for kind in mod.spec.needs)]
+
+    def warm_params(module, pid, raw):
+        filters, values = well_filter.split(raw)
+        params = module.spec.coerce(values)
+        suggestions = [p for p in module.spec.params if p.auto and p.dynamic and p.name not in values
+                       and (p.show_if is None or all(params[k] in (v if isinstance(v, list) else [v])
+                                                     for k, v in p.show_if.items()))]
+        if not suggestions:
+            return raw
+        data = projects.select(pid, module.spec.needs, module.spec.optional, filters)
+        for param in suggestions:
+            options = module.options(param.name, data, {k: params[k] for k in param.depends})
+            rule, _, limit = param.auto.partition(':')
+            if rule == 'first':
+                options = options[:int(limit)]
+            elif rule == 'last':
+                options = options[-int(limit):]
+            if options:
+                params[param.name] = options[0] if param.kind == 'choice' else options
+        return {**params, **({'well_filter': filters} if filters else {})}
+
+    def precompute_views(request, body):
+        pid = request.path_params['pid']
+        m = projects.manifest(pid)
+        if m.get('storage_engine') != 'duckdb':
+            raise ParamError('Сначала переключите проект на DuckDB.')
+        views = body.get('views')
+        if not isinstance(views, list) or not 1 <= len(views) <= 32 or not all(isinstance(v, dict) for v in views):
+            raise ParamError('Выберите от одного до 32 видов для предварительного расчёта.')
+        results = []
+        for view in views:
+            mid = view.get('module')
+            if not isinstance(mid, str) or mid not in graph_cache.MODULES:
+                raise ParamError('Один из разделов не поддерживает предварительный расчёт.')
+            if projects.manifest(pid)['revision'] != m['revision']:
+                raise Conflict('Проект изменился во время подготовки. Повторите расчёт для новой ревизии.')
+            module = registry.get(mid)
+            try:
+                params = warm_params(module, pid, view.get('params'))
+                payload, stored = shown_view(module, pid, params, body.get('thin') is not False)
+                message = 'Сохранено' if stored else 'Нет графиков или вид не поместился в кэш'
+                results.append(dict(module=mid, title=module.spec.title, charts=len(payload['charts']), stored=stored, message=message))
+            except (ParamError, DataRangeError, MissingData) as exc:
+                results.append(dict(module=mid, title=module.spec.title, charts=0, stored=False, message=str(exc)))
+        return {'views': results}
 
     def chart_of(module, body, full, styled=False):
         (result, _), _, data = compute(module, body.get('project'), body.get('params'), full, styled)
@@ -404,6 +471,8 @@ def create_app(projects: Projects | None = None) -> Starlette:
         Route('/api/projects', E(list_projects)),
         Route('/api/projects/demo', E(create_demo), methods=['POST']),
         Route('/api/projects/{pid}', E(project)),
+        Route('/api/projects/{pid}/graph-cache', E(graph_cache_options)),
+        Route('/api/projects/{pid}/graph-cache', E(precompute_views), methods=['POST']),
         Route('/api/projects/{pid}/settings', E(settings), methods=['PATCH']),
         Route('/api/projects/{pid}/options', E(options)),
         Route('/api/projects/{pid}/wells', E(project_wells)),

@@ -197,7 +197,7 @@ export interface Chart {
 }
 export interface Stat { label: string; value: string; hint: string }
 export interface Note { text: string; level: 'info' | 'warning' }
-export interface Result { tables: Table[]; charts: Chart[]; notes: Note[]; elapsed_ms: number; revision: number; summary?: Stat[] }
+export interface Result { tables: Table[]; charts: Chart[]; notes: Note[]; elapsed_ms: number; revision: number; summary?: Stat[]; prepared?: boolean }
 export interface SavedState { panel: Params | null; history: { date: string; params: Params }[] }
 export interface ExclusionChange { added: number; removed: number; excluded: number }
 

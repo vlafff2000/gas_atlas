@@ -56,7 +56,7 @@ jobs:
           export PYTHONNOUSERSITE=1 PYTHONUTF8=1
           "$PY" -s -X utf8 -c "import http.server, urllib.parse, urllib.request, email.utils, json, logging, zipfile, sqlite3, ssl; print('stdlib ok', __import__('sys').version.split()[0])"
           if [ -f python/python.exe ]; then "$PY" -s -c "import pythoncom, pywintypes, win32api, win32com.shell.shell; print('pywin32 ok')"; fi
-          "$PY" -s -c "from atlas.engine.core.storage import Store; import pandas as pd, tempfile; t=tempfile.TemporaryDirectory(); store=Store(t.name); pid=store.create('DuckDB', engine='duckdb'); store.commit(pid, {'well_geo': pd.DataFrame({'well': ['17']})}); assert store.load(pid)[1]['well_geo']['well'].tolist() == ['17']; print('DuckDB works')"
+          "$PY" -s -c "from atlas.engine.core.storage import Store; from gsp_maps.atlas_source import AtlasData; import pandas as pd, tempfile; t=tempfile.TemporaryDirectory(); store=Store(t.name); pid=store.create('Старый проект', engine='parquet'); m=store.commit(pid, {'well_geo': pd.DataFrame({'well': ['17']})}); assert store.migrate_to_duckdb(pid, m['revision'])['storage_engine'] == 'duckdb'; assert store.load(pid)[1]['well_geo']['well'].tolist() == ['17']; assert AtlasData(store.root, pid).frame('well_geo')['well'].tolist() == ['17']; assert store.manifest(store.create('Новый проект'))['storage_engine'] == 'duckdb'; print('DuckDB, migration and shared reader work')"
 
       - name: Start the menu, main apps and the balance model from the unpacked archive
         run: |

@@ -85,7 +85,10 @@ class Store:
         return sorted(out,key=lambda x:x['updated'],reverse=True)
 
     def create(self, name, demo=False, obj='', engine=None):
-        engine = engine or os.environ.get('GAS_ATLAS_STORAGE_ENGINE', 'parquet').strip().lower()
+        engine = engine or os.environ.get('GAS_ATLAS_STORAGE_ENGINE', '').strip().lower()
+        if not engine:
+            from importlib.util import find_spec
+            engine = 'duckdb' if find_spec('duckdb') is not None else 'parquet'
         if engine not in ('parquet', 'duckdb'):
             raise ValueError('Формат хранения должен быть parquet или duckdb.')
         if engine == 'duckdb':
@@ -156,11 +159,39 @@ class Store:
             # Keep the last KEEP_SNAPSHOTS data snapshots for recovery; never touch originals or the current one.
             snapshots=sorted((self.path(pid)/'snapshots').iterdir(),key=lambda p:p.stat().st_mtime,reverse=True)
             for stale in snapshots[KEEP_SNAPSHOTS:]:
-                if stale.name==m['snapshot']: continue
+                if stale.name in (m['snapshot'], m.get('storage_previous_snapshot')): continue
                 try: shutil.rmtree(stale)
                 except PermissionError:
                     # Windows can keep a reader's file open briefly. Retry next commit.
                     continue
+            return m
+
+    def migrate_to_duckdb(self, pid, expected=None):
+        """Переключить активный снимок проекта после проверки таблиц. Прежняя копия помечается для хранения."""
+        with self.lock(pid):
+            m = self.manifest(pid)
+            if m.get('storage_engine') == 'duckdb':
+                return m
+            if expected is not None and m['revision'] != expected:
+                raise ValueError('Проект изменен в другой вкладке. Обновите страницу и повторите действие.')
+            tables.duckdb_module()
+            project = self.path(pid)
+            previous = m['snapshot']
+            snapshot = None
+            if previous:
+                snapshot = uuid.uuid4().hex
+                dest = project / 'snapshots' / snapshot
+                dest.mkdir()
+                try:
+                    tables.migrate_parquet(project / 'snapshots' / previous, dest, m['tables'])
+                except Exception:
+                    shutil.rmtree(dest)
+                    raise
+            m.update(storage_engine='duckdb', snapshot=snapshot, storage_previous_snapshot=previous,
+                     version=VERSION, revision=m['revision'] + 1, updated=dt.datetime.now(dt.timezone.utc).isoformat())
+            atomic_json(project / 'manifest.json', m)
+            self.event(pid, 'Переход на DuckDB', {'snapshot': snapshot, 'previous_snapshot': previous,
+                       'revision': m['revision'], 'rows': m['tables']})
             return m
 
     def versions(self,pid):
@@ -241,7 +272,7 @@ class Store:
                 if not req<=set(df): raise ValueError('Неполные данные в архиве')
                 data[name]=df
             pid=self.create(m.get('name','Восстановленный проект')+' (копия)',m.get('demo',False),m.get('object',''),
-                            engine=engine or m.get('storage_engine'))
+                            engine=engine)
             for n in names:
                 if n.startswith('originals/') and len(Path(n).parts)==2:
                     (self.path(pid)/n).write_bytes(z.read(n))
