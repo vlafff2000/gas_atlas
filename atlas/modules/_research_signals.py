@@ -154,8 +154,11 @@ def temporal(data, params):
         left = interrupted.searchsorted(clean.date.iloc[:-1], side='right')
         right = interrupted.searchsorted(clean.date.iloc[1:], side='left')
         gaps.iloc[1:] |= right > left
-    result.notes.append(Note(f'Место измерения: {location}. Давление {reference} Время на графике и в таблицах — UTC. '
-                             'Совпавшие замеры используются один раз. Конфликтующие отметки сохраняются в источнике.'))
+    clock = ''
+    if 'source_utc_offset' in raw and pd.notna(raw.source_utc_offset.iloc[0]):
+        clock = f' В файле время прибора UTC{raw.source_utc_offset.iloc[0]}.'
+    result.notes.append(Note(f'Место измерения: {location}. Давление {reference} Время на графике и в таблицах — UTC.'
+                             f'{clock} Совпавшие замеры используются один раз. Конфликтующие отметки сохраняются в источнике.'))
     source_columns = [
         Column('source_row', 'Строка', kind='number'), Column('date', 'Время UTC', kind='date'),
         Column('time_original', 'Время в файле'), Column('pressure_original', 'Давление в файле'),
