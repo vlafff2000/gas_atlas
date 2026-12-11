@@ -83,6 +83,7 @@ interface Props {
   /** Короткое пояснение инженеру (например, почему расчётную точку нельзя исключить щелчком). */
   onNote?: (text: string) => void
   onPointSelect?: (id: string) => void
+  onTimePick?: (milliseconds: number) => void
   selectedPoint?: string | null
   /** Кроссплот давлений: щелчок по кнопке в закреплённой подсказке открывает динамику скважины. */
   onOpenWell?: (well: string, date: string) => void
@@ -796,7 +797,7 @@ function suspectClick(st: { pending: null | { id: string; dataset: string; timer
   st.pending = { id, dataset, timer }
 }
 
-export function ChartView({ chart: given, module, format, compact, excludeMode, onExclude, onConfirm, onNote, onOpenWell, mapLink, onDownload, onCopy, fetchWindow, onPointSelect, selectedPoint }: Props) {
+export function ChartView({ chart: given, module, format, compact, excludeMode, onExclude, onConfirm, onNote, onOpenWell, mapLink, onDownload, onCopy, fetchWindow, onPointSelect, onTimePick, selectedPoint }: Props) {
   const box = useRef<HTMLDivElement>(null)
   const overlay = useRef<HTMLCanvasElement>(null)
   const tip = useRef<HTMLDivElement>(null)
@@ -839,7 +840,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
     chart: given, base: given, fetchWindow, patch: null as Patch | null, pin: null as AxisPin | null, ensure: (() => {}) as () => void,
     edges: (() => null) as () => [number, number] | null,
     applyZoom: (() => {}) as () => void,
-    excludeMode, onExclude, onConfirm, onNote, onPointSelect, pickPoint: (_s: Series, _i: number) => {}, pending: null as null | { id: string; dataset: string; timer: number }, onOpenWell: onOpenWell as Props['onOpenWell'], mapLink, tracks: [] as Track[], selected: {} as Record<string, boolean>,
+    excludeMode, onExclude, onConfirm, onNote, onPointSelect, onTimePick, pickPoint: (_s: Series, _i: number) => {}, pending: null as null | { id: string; dataset: string; timer: number }, onOpenWell: onOpenWell as Props['onOpenWell'], mapLink, tracks: [] as Track[], selected: {} as Record<string, boolean>,
     current: null as Hover | null, focused: -1, mouse: null as [number, number] | null, down: null as [number, number] | null,
     mode: 'smooth' as HoverMode, map: { x: (v: number) => v, y: Y_NAMES.map(() => (v: number) => v) as ((v: number) => number)[] }, frame: 0, tokens: null as ChartTokens | null, spans: { x: 1, y: 1, y2: 1, y3: 1, y4: 1, y5: 1 }, blur: true, draw: (() => {}) as () => void,
     id: nextSyncId(), sync: syncKey(chart), events: [] as Plotted[], hiddenEvents: new Set<string>(), pins: [] as Pin[],
@@ -1002,6 +1003,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
   state.current.onConfirm = onConfirm
   state.current.onNote = onNote
   state.current.onPointSelect = onPointSelect
+  state.current.onTimePick = onTimePick
   state.current.onOpenWell = onOpenWell
   state.current.mapLink = mapLink
   state.current.base = given
@@ -1429,6 +1431,12 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
       const d = st.down
       st.down = null
       const moved = !d || Math.hypot(e.offsetX - d[0], e.offsetY - d[1]) > 4
+      if (!moved && st.onTimePick && st.chart.x.scale === 'time'
+          && ch.containPixel({ gridIndex: 0 }, [e.offsetX, e.offsetY])) {
+        const [time] = view.fromPixel(e.offsetX, e.offsetY)
+        if (Number.isFinite(time)) st.onTimePick(time)
+        return
+      }
       const h = st.current, p = h?.point
       const action = clickAction({ moved, hover: !!h, labelPicker: labelPicker.get(), excludeMode: st.excludeMode,
         point: p ? { excludable: canExclude(p.track), suspect: !!p.track.series.suspect, valueLabels: !!p.track.series.look?.valueLabels } : null })

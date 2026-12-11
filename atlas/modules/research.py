@@ -12,7 +12,8 @@ from ..contract import Column, Module, ModuleSpec, Note, Option, Param, ParamErr
 from ..domain import DatasetKind as D
 from .gdi import GdiModule, coefficient_columns, study_label, well_key
 from .gis import GisModule
-from . import _research_diagnostics as diagnostics, _research_signals as signals, gis_an_tables
+from . import _research_diagnostics as diagnostics, _research_fit_comparison as fit_comparison
+from . import _research_signals as signals, gis_an_tables
 
 
 def studies(frame, params):
@@ -169,9 +170,9 @@ class ResearchModule(Module):
                   show_if={'view': 'trace', 'regime_mode': 'manual'},
                   help='На каждой строке: название; начало UTC; конец UTC. Формат времени: ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
             Param('regime_pressure_delta', 'Минимальный скачок P', 'number', .5, minimum=.001, maximum=100,
-                  unit='бар', section='Разметка', show_if={'view': 'trace', 'regime_mode': 'auto'}),
+                  unit='бар', section='Поиск границ ступеней', show_if={'view': ['trace', 'gdi']}),
             Param('regime_min_minutes', 'Минимальная длительность режима', 'number', 5, minimum=.01, maximum=1440,
-                  unit='мин', section='Разметка', show_if={'view': 'trace', 'regime_mode': 'auto'}),
+                  unit='мин', section='Поиск границ ступеней', show_if={'view': ['trace', 'gdi']}),
             Param('regime_tail_min', 'Интервал в конце режима', 'number', 5, minimum=.01, maximum=1440,
                   unit='мин', section='Проверка стабилизации', show_if={'view': ['trace', 'gdi']}),
             Param('regime_max_slope', 'Допустимый модуль тренда', 'number', .1, minimum=0, maximum=100,
@@ -264,12 +265,21 @@ class ResearchModule(Module):
             Param('diagnosis_windows', 'Связать режимы с исходными записями', 'text', '', section='Диагностика ГДИ',
                   show_if={'view': 'gdi'}, help='Одна строка на режим: номер из таблицы; начало UTC; конец UTC. '
                   'Время: ГГГГ-ММ-ДД ЧЧ:ММ:СС. Подойдут загруженные записи этой скважины с пересечением по времени.'),
+            Param('diagnosis_journal', 'Журнал границ режимов', 'text', '', section='Диагностика ГДИ',
+                  show_if={'view': 'gdi'}, help='Вставьте журнал: номер режима по отчёту; начало UTC; конец UTC. '
+                  'Для БД без номеров отчёта используйте номера строк диагностики. Время: ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
+            Param('diagnosis_steady', 'Подтверждён метод установившихся отборов', 'boolean', False,
+                  section='Диагностика ГДИ', show_if={'view': 'gdi'},
+                  help='Нужно для оценки ранней ступени без повторного дебита, если метод не распознан по БД.'),
             Param('diagnosis_dp2_pct', 'Значимое различие ΔP²', 'number', 10., minimum=1, maximum=50, unit='%',
                   section='Диагностика ГДИ', show_if={'view': 'gdi'},
                   help='Рабочий порог подсказки. Уточните по точности замеров. Близкие дебиты различаются не более чем на 7 %.'),
             Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
                   options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
                            Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'))),
+            Param('diagnosis_eval_q', 'Рабочие дебиты для сравнения', 'text', '', section='Режимы для ГДМ',
+                  show_if={'view': 'gdi'}, unit='тыс. м³/сут',
+                  help='Через пробел или точку с запятой. Пусто — минимум, медиана и максимум измеренных Q.'),
             Param('diagnosis_modes', 'Номера режимов для подбора', 'text', '', section='Режимы для ГДМ',
                   show_if={'view': 'gdi', 'variant': 'manual'}, help='Введите номера из таблицы «Диагностика режимов», например 2, 3, 5.'),
             Param('gis_seasons', 'Сезоны на планшете', 'multi', [], dynamic=True, depends=('well',),
@@ -388,6 +398,8 @@ class ResearchModule(Module):
         result.tables.append(Table('research-fit', 'Коэффициенты и качество', fit, coefficient_columns()))
         comparison = []
         row = fit.iloc[0]
+        fit_choices = fit_comparison.variants(diagnosis, params, row, threshold)
+        fit_comparison.add_comparison(result, fit_choices, params)
         result.tables.append(mode_audit(original, data.excluded, row))
         for label, field in (('a', 'a'), ('b', 'b'), ('R²', 'r2')):
             reference, computed = plain(row[f'{field}_db']), plain(row[f'{field}_calc'])
@@ -405,7 +417,8 @@ class ResearchModule(Module):
                                       curves=True, db_curves=True, show_excluded=True))
             chart.id = f'research-{study_id}-{orientation}'
             chart.title = f'Скважина {well} · {title}'
-            diagnosis.decorate(chart, orientation, preview)
+            diagnosis.decorate(chart, orientation)
+            fit_comparison.decorate_variants(chart, orientation, fit_choices)
             result.charts.append(chart)
         result.charts.extend(diagnosis.trace_charts(study_id))
         saved = last_accepted(data, key, self.history_action)

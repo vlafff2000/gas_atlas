@@ -19,6 +19,8 @@ def propose_boundaries(frame, pressure_delta, min_seconds):
         q = frame.q_thousand_m3_day.to_numpy(dtype=float)
         q_delta = max(float(np.nanmax(np.abs(q))) * .05, .01)
         channels.append((q, q_delta))
+    if 'choke_pct' in frame and frame.choke_pct.notna().sum() >= 6:
+        channels.append((frame.choke_pct.to_numpy(dtype=float), 2.0))
     size = len(frame)
     if size < 6:
         return []
