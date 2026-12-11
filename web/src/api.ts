@@ -27,7 +27,7 @@ export interface Param {
   prefix: string
   requires_dataset: string
   empty: string
-  show_if: Record<string, unknown> | null
+  show_if: Record<string, unknown> | Record<string, unknown>[] | null
   chart_kind: boolean
   wells_picker: boolean
   extensions: string

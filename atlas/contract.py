@@ -96,11 +96,21 @@ class Param:
     prefix: str = ''                  # приставка к подписи варианта на экране, например '№ '
     requires_dataset: str = ''        # параметр скрыт, пока в проекте нет этого набора данных, напр. 'elpro'
     empty: str = 'все'                # что значит пустой выбор в списке: 'все' или 'ничего'
-    show_if: dict[str, Any] | None = None   # показывать, только если параметры равны этим значениям (список — любому из них)
+    show_if: dict[str, Any] | tuple[dict[str, Any], ...] | None = None   # карта условий либо альтернативные карты
     aliases: Mapping[str, Any] = field(default_factory=dict)   # старое значение choice → нынешнее (сохранённые виды и проекты открываются)
     chart_kind: bool = False          # переключатель вида графиков: выводится в верхнем тулбаре раздела
     extensions: str = ''              # для file: расширения в проводнике, через пробел: 'xlsx docx'
     wells_picker: bool = False        # список скважин: пресеты (группы, фонды, сетка), вставка из буфера обмена
+
+    def visibility_conditions(self) -> tuple[dict[str, Any], ...]:
+        if isinstance(self.show_if, dict):
+            return (self.show_if,)
+        return self.show_if or ()
+
+    def visible(self, values: Mapping[str, Any]) -> bool:
+        conditions = self.visibility_conditions()
+        return not conditions or any(all(values.get(key) in (value if isinstance(value, (list, tuple)) else (value,))
+                                         for key, value in condition.items()) for condition in conditions)
 
     def coerce(self, value: Any) -> Any:
         if value is None or (self.kind == 'date' and value == ''):

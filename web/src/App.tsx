@@ -15,7 +15,7 @@ import { StripView } from './StripView'
 import { FigureView } from './WellFigure'
 import { ChartBuilder } from './ChartBuilder'
 import { CommandBar } from './CommandBar'
-import { ParamBar } from './ParamBar'
+import { ParamBar, paramVisible } from './ParamBar'
 import { WellFilter } from './WellFilter'
 import type { WellFilter as WellFilterValue } from './api_wells'
 import { PassportPage } from './PassportPage'
@@ -287,7 +287,7 @@ function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: P
 /** Вид графиков раздела — в верхнем тулбаре, чтобы сразу было видно, что можно построить. */
 function ChartKinds({ spec, values, onChange }: { spec: ModuleSpec; values: Params; onChange: (v: Params) => void }) {
   const kinds = spec.params.filter(p => p.chart_kind && p.options.length > 1
-    && (!p.show_if || Object.entries(p.show_if).every(([k, v]) => (Array.isArray(v) ? v.includes(values[k]) : values[k] === v))))
+    && paramVisible(p, values))
   if (!kinds.length) return null
   return (
     <div className="chart-kinds">
@@ -446,7 +446,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
       if (next.research !== params.research || next.well !== params.well || next.season !== params.season)
-        next = { ...next, diagnosis_order: false, diagnosis_steady: false, diagnosis_windows: '', diagnosis_journal: '', diagnosis_modes: '' }
+        next = { ...next, diagnosis_order: false, diagnosis_steady: false, diagnosis_windows: '', diagnosis_journal: '', diagnosis_modes: '',
+          pressure_rests: '', pressure_flow_record: '', pressure_static_record: '', pressure_static_confirm: false }
     }
     for (const p of spec.params) {
       if (p.setting && next[p.name] !== params?.[p.name]) {

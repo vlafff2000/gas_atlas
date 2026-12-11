@@ -325,8 +325,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
         filters, values = well_filter.split(raw)
         params = module.spec.coerce(values)
         suggestions = [p for p in module.spec.params if p.auto and p.dynamic and p.name not in values
-                       and (p.show_if is None or all(params[k] in (v if isinstance(v, list) else [v])
-                                                     for k, v in p.show_if.items()))]
+                       and p.visible(params)]
         if not suggestions:
             return raw
         data = projects.select(pid, module.spec.needs, module.spec.optional, filters)
