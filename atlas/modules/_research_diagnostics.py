@@ -13,6 +13,7 @@ from atlas.engine.modules import gdi as calculation
 from ..contract import Axis, Chart, Column, Event, Note, ParamError, Series, Table, plain
 from ..domain import DatasetKind as D
 from . import _research_signals as signals
+from . import _research_stage_alignment as alignment
 from ._research_regimes import describe, manual_windows
 
 BAR = .980665
@@ -20,7 +21,9 @@ REPEAT_Q = .07
 PRESSURE_RES = .5
 DP2_ABSOLUTE = 1.0
 MIN_DISTINCT = 3
-SPECIAL_METHOD = re.compile(r'изохрон|isochron|не\W*установив|не\W*стационар|transient|импульс|\b(?:КВД|КПД)\b', re.I)
+SPECIAL_METHOD = re.compile(r'изохрон|isochron|не\W*установив|не\W*стационар|transient|unsteady|импульс|\b(?:КВД|КПД)\b', re.I)
+ISOCHRONAL = re.compile(r'изохрон|isochron', re.I)
+STEADY = re.compile(r'установив|steady|flow.after.flow|стабилиз', re.I)
 LOCATIONS = signals.TRACE_LOCATIONS
 
 
@@ -83,6 +86,9 @@ class Diagnosis:
     windows: dict
     traces: list
     evidence: pd.DataFrame
+    proposals: list
+    unassigned: list
+    isochronal: bool
 
     def recommended(self):
         return [mode for mode in self.active if mode not in self.candidates and mode not in self.blocked]
@@ -128,9 +134,14 @@ class Diagnosis:
             Column('dp2', 'ΔP²', '(кгс/см²)²', 3, 'number'), Column('state', 'Решение для проверки'),
             Column('evidence', 'Наблюдения')],
             note='Номера относятся к строкам выбранного ГДИ. Порядок испытания задаётся подтверждением порядка строк или интервалами UTC.'))
+        alignment.add_proposals(result, self.proposals, self.unassigned)
+        if self.isochronal and self.windows:
+            add_isochronal_intervals(result, self.windows, self.traces)
         if not self.evidence.empty:
             result.tables.append(Table('research-diagnostics-trace', 'Проверка по записи давления и дебита', self.evidence, [
                 Column('mode', 'Строка режима', kind='number'), Column('source', 'Канал'), Column('file', 'Файл'),
+                Column('begin', 'Начало UTC', kind='date'), Column('end', 'Конец UTC', kind='date'),
+                Column('tail_begin', 'Начало окна оценки UTC', kind='date'),
                 Column('slope', 'Тренд P в конце', 'бар/ч', 3, 'number'), Column('spread', 'Размах P', 'бар', 3, 'number'),
                 Column('q', 'Медиана Q в конце', 'тыс. м³/сут', 3, 'number'), Column('q_spread', 'Размах Q', '%', 2, 'number'),
                 Column('choke', 'Последнее раскрытие КРУ', '%', 2, 'number'),
@@ -146,7 +157,7 @@ class Diagnosis:
         except ParamError as exc:
             result.notes.append(Note(f'Подбор по подсказке: {exc}', 'warning'))
 
-    def decorate(self, chart, orientation, preview):
+    def decorate(self, chart, orientation):
         if self.order:
             path = self.rows.loc[self.order]
             path = path[(path.q > 0) & (path.dp2 > 0) & np.isfinite(path.q) & np.isfinite(path.dp2)]
@@ -155,13 +166,6 @@ class Diagnosis:
                 chart.series.append(Series('Ход исследования', path.q.tolist(), values.tolist(), 'line', markers=True,
                                            color='#7c3aed', dashed=True, labels=[f'Режим {n}' for n in path.index],
                                            captions=[str(n) for n in path.index], ids=path._point_id.tolist(), dataset=D.GDI))
-        if preview is None:
-            return
-        selected, fit = preview
-        q = np.linspace(float(selected.q.min()), float(selected.q.max()), 80)
-        a, b = fit['a_calc'], fit['b_calc']
-        y = a + b * q if orientation == 'linear' else a * q + b * q**2
-        chart.series.append(Series('Подбор по выбранным режимам', q.tolist(), y.tolist(), 'line', width=2.5, color='#008a70'))
 
     def trace_charts(self, study_id):
         if not self.traces:
@@ -182,8 +186,13 @@ class Diagnosis:
                     setattr(chart, axis, Axis(title, unit))
                     rows = clean.dropna(subset=[col])
                     chart.series.append(Series(f'{title} · {location} · {label}', rows.date, rows[col], 'points', axis=axis))
-        for chart in charts.values():
+        for reference, chart in charts.items():
+            records = {label for label, _, kind, _, _ in self.traces if kind == reference}
             chart.events = [Event(lo, f'Режим {n}', 'regime', x_end=hi) for n, (lo, hi) in self.windows.items()]
+            chart.events.extend(Event(p['start'], f"Предложение · режим {p['mode']}", 'regime', x_end=p['end'])
+                                for p in self.proposals if 'record' not in p or p['record'] in records)
+            chart.events.extend(Event(p['start'], 'Интервал без привязки', 'other', x_end=p['end'])
+                                for p in [item for item in self.unassigned if item['record'] in records][:75])
         return list(charts.values())
 
 
@@ -216,9 +225,10 @@ def inspect_traces(data, well, windows, params):
         return traces, pd.DataFrame()
     lo = min(begin for begin, _ in windows.values())
     hi = max(end for _, end in windows.values())
+    margin = pd.Timedelta(minutes=max(15, params['regime_min_minutes']))
     starts = {begin for begin, _ in windows.values()}
     for name, raw in signals.records(data, D.GDI_TRACE, well):
-        raw = raw[raw.date.between(lo, hi)]
+        raw = raw[raw.date.between(lo - margin, hi + margin)]
         if raw.empty:
             continue
         _, _, _, clean, gaps = signals.trace_data(raw)
@@ -250,12 +260,52 @@ def inspect_traces(data, well, windows, params):
             choke_spread = float(choke_tail.max() - choke_tail.min()) if len(choke_tail) >= 2 else None
             state = row['state'] if covered else 'Конец режима покрыт неполно'
             records.append(dict(mode=mode, source=LOCATIONS.get(location, location) + f' ({reference})', file=raw.file.iloc[0],
+                                begin=begin, end=end, tail_begin=end - pd.Timedelta(seconds=duration),
                                 location=location, slope=row['slope'], spread=row['spread'], q=q_median, q_spread=q_spread,
                                 state=state, choke=choke.iloc[-1] if len(choke) else None, choke_spread=choke_spread,
                                 stable=covered and row['state'] == 'Условная стабилизация',
                                 end_pressure=row['tail_median'], q_checked=q_checked,
                                 absolute=reference == 'абс.'))
     return traces, pd.DataFrame(records)
+
+
+def add_isochronal_intervals(result, windows, traces):
+    rows = []
+    previous_end = None
+    for mode, (begin, end) in windows.items():
+        rest = (begin - previous_end).total_seconds() / 60 if previous_end is not None else None
+        recovery, status = rest_evidence(traces, previous_end, begin)
+        rows.append(dict(mode=mode, start=begin, duration=(end - begin).total_seconds() / 60,
+                         rest=rest, recovery=recovery, status=status))
+        previous_end = end
+    typical = float(np.median([row['duration'] for row in rows]))
+    for row in rows:
+        row['difference'] = 100 * (row['duration'] - typical) / typical
+    result.tables.append(Table('research-isochronal', 'Выдержки изохронного ГДИ', pd.DataFrame(rows), [
+        Column('mode', 'Строка режима', kind='number'), Column('start', 'Начало UTC', kind='date'),
+        Column('duration', 'Отбор', 'мин', 2, 'number'), Column('rest', 'Пауза перед ступенью', 'мин', 2, 'number'),
+        Column('difference', 'Отличие от медианы', '%', 1, 'number'),
+        Column('recovery', 'Последнее Рзаб перед ступенью', 'бар абс.', 3, 'number'), Column('status', 'Данные о паузе')],
+        note='Нулевой Q в записи конца паузы и забойный замер видны отдельно. Сопоставьте восстановления и удлинённую ступень с методикой ГДИ.'))
+
+
+def rest_evidence(traces, start, end):
+    if start is None or start >= end:
+        return None, '—'
+    last = []
+    for _, location, reference, clean, gaps in traces:
+        if location != LOCATIONS['downhole'] or reference != 'абс.':
+            continue
+        tail_begin = max(start, end - pd.Timedelta(minutes=2))
+        tail = clean[clean.date.ge(tail_begin) & clean.date.lt(end)]
+        if len(tail) < 3 or gaps.loc[tail.index].iloc[1:].any() or end - tail.date.iloc[-1] > (end - tail_begin) / 2:
+            continue
+        rate = tail.get('q_thousand_m3_day', pd.Series(dtype=float)).dropna()
+        last.append((tail.pressure_bar.iloc[-1], len(rate) >= 3 and rate.eq(0).all()))
+    if len(last) != 1:
+        return None, 'Забойный замер конца паузы не подтверждён'
+    pressure, shut = last[0]
+    return pressure, 'В конце паузы измерен нулевой Q' if shut else 'Закрытие уточнить по журналу'
 
 
 def diagnose(original, data, params):
@@ -265,8 +315,10 @@ def diagnose(original, data, params):
     order = [n for n in ordered_modes(rows, windows, params['diagnosis_order']) if n in active]
     signs = {n: [] for n in rows.index}
     traces, evidence = inspect_traces(data, str(rows.well.iloc[0]), windows, params)
+    proposals, unassigned, contextual_traces = alignment.proposals(data, rows, params, close_rate, windows)
     method = str(rows.method.iloc[0])
     special = bool(SPECIAL_METHOD.search(method))
+    steady = not special and (params['diagnosis_steady'] or STEADY.search(method))
     relative = params['diagnosis_dp2_pct'] / 100
     blocked, candidates, unresolved = set(), set(), []
     pairs = {}
@@ -320,10 +372,19 @@ def diagnose(original, data, params):
             for a, b in ((left, right), (right, left)):
                 signs[a].append(f'Обратный наклон ΔP²(Q) относительно режима {b}')
             unresolved.append((left, right))
+            early, late = (left, right) if q1 < q2 else (right, left)
+            if (steady and comparable and early in rank and late in rank and rank[early] < rank[late]
+                    and early in valid and late in valid
+                    and transient_at_fixed_rate(evidence, early, pairs[early][0], rows.loc[early, 'p_bh'])
+                    and stable_repeat(evidence, late, pairs[late][0], rows.loc[late, 'p_bh'])):
+                candidates.add(early)
+                signs[early].append(f'Нет устойчивого конца ступени: Рзаб ещё росло при стабильном Q. '
+                                    f'Режим {late} при большем Q подтверждён забойной записью')
     for mode in bends(pairs, active, relative):
         signs[mode].append('Локальный перегиб ΔP²/Q(Q). Сверьте соседние ступени, условия испытания и PVT')
+    plotted = {trace[0]: trace for trace in [*traces, *contextual_traces]}
     return Diagnosis(rows, active, order, signs, blocked, candidates, unresolved, special, comparable,
-                     windows, traces, evidence)
+                     windows, list(plotted.values()), evidence, proposals, unassigned, bool(ISOCHRONAL.search(method)))
 
 
 def bends(pairs, active, relative):
@@ -341,14 +402,26 @@ def bends(pairs, active, relative):
     return out
 
 
-def stable_repeat(evidence, mode, q, bottom):
+def checked_tail(evidence, mode, q, bottom):
     if evidence.empty:
-        return False
+        return None
     rows = evidence[evidence['mode'].eq(mode)]
     pressure = rows[rows.location.eq('downhole') & rows.absolute]
     # Нужен замер у забоя, согласованный с отчётом, и независимая проверка Q.
-    if (len(pressure) != 1 or not pressure.stable.iloc[0] or
+    if (len(pressure) != 1 or pressure.state.iloc[0] == 'Конец режима покрыт неполно' or
             abs(pressure.end_pressure.iloc[0] - bottom * BAR) > PRESSURE_RES or rows.choke_spread.gt(1).any()):
-        return False
+        return None
     measured = rows[rows.q_checked & rows.q.gt(0)]
-    return not measured.empty and all(measured.q_spread.le(100 * REPEAT_Q) & measured.q.apply(lambda value: close_rate(q, value)))
+    if measured.empty or not all(measured.q_spread.le(100 * REPEAT_Q) & measured.q.apply(lambda value: close_rate(q, value))):
+        return None
+    return pressure.iloc[0]
+
+
+def stable_repeat(evidence, mode, q, bottom):
+    tail = checked_tail(evidence, mode, q, bottom)
+    return tail is not None and bool(tail.stable)
+
+
+def transient_at_fixed_rate(evidence, mode, q, bottom):
+    tail = checked_tail(evidence, mode, q, bottom)
+    return tail is not None and tail.state == 'Есть изменения' and tail.slope > 0

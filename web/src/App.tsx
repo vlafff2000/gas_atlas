@@ -322,11 +322,17 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const [status, setStatus] = useState<Status>({ kind: 'idle' })
   const [excludeMode, setExcludeMode] = useState(false)
   const [researchPoint, setResearchPoint] = useState<string | null>(null)
+  const [stageMode, setStageMode] = useState('1')
+  const [stagePick, setStagePick] = useState<{ start?: number } | null>(null)
   const research = spec.id === 'research'
   useShared(research ? `research:${project.id}` : '', research ? params : null, next => {
     if (research && next) setParams(next)
   })
-  useEffect(() => { setResearchPoint(null) }, [params?.research, params?.well, params?.season])
+  useEffect(() => {
+    setResearchPoint(null)
+    setStageMode('1')
+    setStagePick(null)
+  }, [params?.view, params?.research, params?.well, params?.season])
   const [toast, setToast] = useState<{ text: string; undo: boolean } | null>(null)
   const [pageSize, setPageSize] = useState<number>(remembered.get('chartPage', 6))
   const [page, setPage] = useState(1)
@@ -440,7 +446,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
       if (next.research !== params.research || next.well !== params.well || next.season !== params.season)
-        next = { ...next, diagnosis_order: false, diagnosis_windows: '', diagnosis_modes: '' }
+        next = { ...next, diagnosis_order: false, diagnosis_steady: false, diagnosis_windows: '', diagnosis_journal: '', diagnosis_modes: '' }
     }
     for (const p of spec.params) {
       if (p.setting && next[p.name] !== params?.[p.name]) {
@@ -449,6 +455,36 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       }
     }
     setParams(next)
+  }
+  const setStageBoundary = (time: number) => {
+    if (!params || !stagePick) return
+    const second = Math.round(time / 1000) * 1000
+    const first = stagePick.start
+    if (first === undefined) {
+      setStagePick({ start: second })
+      return
+    }
+    if (second <= first) {
+      setToast({ text: 'Укажите конец позже начала режима.', undo: false })
+      return
+    }
+    const format = (value: number) => new Date(value).toISOString().slice(0, 19).replace('T', ' ')
+    const existing = String(params.diagnosis_windows || '').split('\n').filter(line => line.trim() && line.split(';')[0].trim() !== stageMode)
+    const utc = (value: string) => Date.parse(value.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'))
+    if (existing.some(line => {
+      const [, start = '', end = ''] = line.split(';').map(field => field.trim())
+      return utc(start) < second && utc(end) > first
+    })) {
+      setToast({ text: 'Новый интервал пересекается с соседним режимом.', undo: false })
+      return
+    }
+    const windows = [...existing, `${stageMode}; ${format(first)}; ${format(second)}`].join('\n')
+    if (windows.length > 5000) {
+      setToast({ text: 'Текст разметки превышает 5000 символов.', undo: false })
+      return
+    }
+    setStagePick(null)
+    void changeParams({ ...params, diagnosis_windows: windows })
   }
   // Единая история раздела: параметры и фильтры, макет графика и исключения точек откатываются Ctrl+Z / Ctrl+Y (журнал очищается при смене раздела и проекта).
   const pageUndo = useUndo({ onNotice: text => setToast({ text, undo: false }) })
@@ -646,6 +682,36 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
           )}
           {result.notes.map((n, i) => <div key={i} className={'note ' + n.level}>{n.text}</div>)}
           <CommandBar result={result} project={project.id} onDone={text => exclusionDone(text, false)} onError={text => setToast({ text, undo: false })} />
+          {research && params.view === 'gdi' && status.kind === 'done' &&
+            (result.tables.some(table => table.id === 'research-stage-proposals') || result.charts.some(chart => chart.id.includes('-trace-'))) && (
+            <div className="toolbar" aria-label="Границы режимов ГДИ">
+              {result.tables.some(table => table.id === 'research-stage-proposals') && (
+                <button type="button" className="quiet" onClick={() => {
+                  const [modes, starts, ends] = result.tables.find(table => table.id === 'research-stage-proposals')!.rows
+                  const existing = String(params.diagnosis_windows || '').trim()
+                  const windows = [existing, ...modes.map((mode, i) => `${mode}; ${starts[i]}; ${ends[i]}`)].filter(Boolean).join('\n')
+                  if (windows.length > 5000) {
+                    setToast({ text: 'Подтвердите выбранные интервалы по одному на графике.', undo: false })
+                    return
+                  }
+                  setStagePick(null)
+                  void changeParams({ ...params, diagnosis_windows: windows })
+                }}>Подтвердить предложенные границы</button>
+              )}
+              {result.charts.some(chart => chart.id.includes('-trace-')) && <>
+              <label className="inline-field">Строка режима
+                <select value={stageMode} onChange={event => { setStageMode(event.target.value); setStagePick(null) }}>
+                  {result.tables.find(table => table.id === 'research-diagnostics')?.rows[0].map(mode =>
+                    <option key={String(mode)} value={String(mode)}>{String(mode)}</option>)}
+                </select>
+              </label>
+              <button type="button" className="quiet" aria-pressed={!!stagePick}
+                onClick={() => setStagePick(stagePick ? null : {})}>{stagePick ? 'Отменить разметку' : 'Задать границы на графике'}</button>
+              {stagePick && <span role="status">{stagePick.start === undefined
+                ? 'Щёлкните начало режима на графике давления.'
+                : 'Щёлкните конец режима на графике давления.'}</span>}
+              </>}
+            </div>)}
           {result.charts.length > 0 && (
             <>
               {excludeMode && <div className="note info">Щелкните по измеренной точке, чтобы исключить ее из расчета. Расчетные кривые и серые исключенные точки не выбираются.</div>}
@@ -678,6 +744,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                     onDownload={(format, dpi) => api.exportChart(spec.id, project.id, params, c.id, format, dpi)} />
                 ) : (
                   <LazyMount key={c.id}><ChartView selectedPoint={research ? researchPoint : undefined}
+                    onTimePick={research && params.view === 'gdi' && stagePick && c.id.includes('-trace-') ? setStageBoundary : undefined}
                     onPointSelect={research ? setResearchPoint : undefined} chart={c} module={spec.id} excludeMode={excludeMode} onExclude={excludePoint} onConfirm={confirmPoint} onNote={text => setToast({ text, undo: false })}
                     mapLink={mapLink}
                     onOpenWell={spec.id === 'pressure' && params ? (well, date) => changeParams({
