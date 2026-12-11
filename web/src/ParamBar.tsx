@@ -32,14 +32,18 @@ function autoPick(rule: string, options: string[]): string[] {
   return [...options]
 }
 
-const visible = (p: Param, values: Params) =>
-  !p.show_if || Object.entries(p.show_if).every(([k, v]) => (Array.isArray(v) ? v.includes(values[k]) : values[k] === v))
+export function paramVisible(p: Param, values: Params) {
+  if (!p.show_if) return true
+  const conditions = Array.isArray(p.show_if) ? p.show_if : [p.show_if]
+  return conditions.some(condition => Object.entries(condition).every(([k, v]) =>
+    Array.isArray(v) ? v.includes(values[k]) : values[k] === v))
+}
 
 /** Одна строка-сводка свёрнутой панели: «№ 31, 45, 540 · Отбор · 2023-2024 – 2025-2026 · Q / дата». */
 export function paramSummary(params: Param[], values: Params, options: Record<string, string[] | undefined>): string[] {
   const out: string[] = []
   for (const p of params) {
-    if (p.chart_kind || p.kind === 'json' || !visible(p, values)) continue
+    if (p.chart_kind || p.kind === 'json' || !paramVisible(p, values)) continue
     const v = values[p.name]
     if (p.kind === 'multi') {
       const list = (v as string[] | undefined) ?? []
@@ -105,7 +109,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
     onChange(latest.current)
   }
 
-  const sections = groupSections(spec.params.filter(p => !(p.chart_kind || p.kind === 'json' || !visible(p, values))
+  const sections = groupSections(spec.params.filter(p => !(p.chart_kind || p.kind === 'json' || !paramVisible(p, values))
     && !(p.requires_dataset && hasData[p.name] !== true)))
 
   const summary = [filterSummary(values.well_filter as Filter | null), ...paramSummary(spec.params, values, { ...options, ...dynamic })].filter(Boolean)

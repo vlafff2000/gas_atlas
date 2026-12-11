@@ -13,7 +13,7 @@ from ..domain import DatasetKind as D
 from .gdi import GdiModule, coefficient_columns, study_label, well_key
 from .gis import GisModule
 from . import _research_diagnostics as diagnostics, _research_fit_comparison as fit_comparison
-from . import _research_signals as signals, gis_an_tables
+from . import _research_regime_pressure as regime_pressure, _research_signals as signals, gis_an_tables
 
 
 def studies(frame, params):
@@ -120,6 +120,19 @@ def pdf_report(data, params):
         result.tables.append(Table('research-report-comparison', 'Сверка с проектом', frame, [
             Column('parameter', 'Параметр'), Column('report', 'По отчёту'), Column('project', 'По проекту'),
             Column('unit', 'Единица'), Column('source', 'Источник'), Column('status', 'Результат')]))
+    static = next((mode for mode in details.get('regimes', ()) if mode['n'] == 0), {})
+    static_cells = static.get('cells', {})
+    readings = [
+        ('Трубное давление', static_cells.get('p_tube')),
+        ('Затрубное давление', static_cells.get('p_ann')),
+        ('Давление манометра', static_cells.get('p_gauge')),
+        ('Давление на интервале притока', static.get('p_ip')),
+    ]
+    measured = [dict(parameter=label, pressure=value) for label, value in readings if value is not None]
+    if measured:
+        result.tables.append(Table('research-report-static', 'Статические замеры из отчёта ГДИ', pd.DataFrame(measured), [
+            Column('parameter', 'Параметр'), Column('pressure', 'Давление', 'кгс/см²', 3, 'number')],
+            note='Значения из строки «Статика». Пластовое давление из результатов обработки приведено отдельно в распознанных таблицах.'))
     if details['fields']:
         result.tables.append(Table('research-report-values', 'Распознанные таблицы', pd.DataFrame(details['fields']), [
             Column('section', 'Раздел'), Column('label', 'Параметр'), Column('row', 'Строка или режим'),
@@ -223,18 +236,29 @@ class ResearchModule(Module):
                   unit='бар⁻¹', section='Скин', show_if={'view': 'buildup', 'use_horner': True, 'horner_method': 'constant', 'skin_enabled': True}),
             Param('skin_radius', 'Радиус скважины', 'number', 0, minimum=0, maximum=10,
                   unit='м', section='Скин', show_if={'view': 'buildup', 'use_horner': True, 'horner_method': 'constant', 'skin_enabled': True}),
-            Param('pressure_method', 'Метод', 'choice', 'static', show_if={'view': 'pressure_trace'}, options=(
-                  Option('static', 'Статическое затрубье'), Option('two_sections', 'Затрубье и поток от патрубка'))),
+            Param('pressure_flow_record', 'Запись в рабочих режимах', 'choice', '', dynamic=True, depends=('well', 'season', 'research'),
+                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'}, empty='Выберите запись'),
+            Param('pressure_static_record', 'Запись в остановках', 'choice', '', dynamic=True, depends=('well', 'season', 'research'),
+                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'}, empty='Та же запись'),
+            Param('pressure_rests', 'Остановки перед режимами (UTC)', 'text', '', section='Давления по режимам',
+                  show_if={'view': 'gdi', 'variant': 'trace'},
+                  help='На строке: номер рабочего режима; начало остановки; конец остановки. Рабочие интервалы задаются в «Диагностика ГДИ».'),
+            Param('pressure_static_confirm', 'Подтверждены остановки и восстановление давления', 'boolean', False,
+                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'},
+                  help='Сверьте закрытие и достаточное восстановление по журналу и кривой давления. Программа дополнительно проверит покрытие конца интервала и стабильность замеров.'),
+            Param('pressure_method', 'Метод', 'choice', 'static', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'}), options=(
+                  Option('static', 'Статическое затрубье'), Option('two_sections', 'Затрубье и поток от патрубка')),
+                  help='Для рабочей записи НКТ всегда учитывается трение. Для затрубья выберите путь, соответствующий конструкции. Данные забойного прибора используются напрямую.'),
             Param('port_tvd', 'Вертикальная глубина патрубка', 'number', 0, minimum=0, maximum=10000,
-                  unit='м', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+                  unit='м', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace', 'pressure_method': 'two_sections'})),
             Param('pipe_length', 'Длина пути от патрубка', 'number', 0, minimum=0, maximum=20000,
-                  unit='м', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+                  unit='м', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('diameter_mm', 'Внутренний диаметр пути', 'number', 0, minimum=0, maximum=2000,
-                  unit='мм', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+                  unit='мм', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('roughness_mm', 'Абсолютная шероховатость', 'number', 0, minimum=0, maximum=10,
-                  unit='мм', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+                  unit='мм', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('viscosity_mpas', 'Динамическая вязкость газа', 'number', 0, minimum=0, maximum=1,
-                  unit='мПа·с', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+                  unit='мПа·с', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('signed_q_thousand', 'Q (отбор +, закачка −)', 'number', 0, minimum=-10000, maximum=10000,
                   unit='тыс. м³/сут', show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'},
                   help='Постоянный расход на выбранном интервале, приведённый к 20 °C, 1,01325 бар и Z=1.'),
@@ -242,20 +266,20 @@ class ResearchModule(Module):
                   show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
             Param('flow_to', 'Конец режима (UTC)', 'text', '',
                   show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
-            Param('flow_confirm', 'Подтверждён путь и постоянный расход', 'boolean', False,
-                  show_if={'view': 'pressure_trace', 'pressure_method': 'two_sections'}),
+            Param('flow_confirm', 'Подтверждён путь и постоянный расход в каждой ступени', 'boolean', False,
+                  section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace', 'pressure_method': 'two_sections'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('depth_tvd', 'Вертикальный перепад', 'number', 0, minimum=0, maximum=10000,
-                  unit='м', show_if={'view': 'pressure_trace'}),
+                  unit='м', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('gas_gravity', 'Плотность газа по воздуху', 'number', 0, minimum=0, maximum=2,
-                  show_if={'view': 'pressure_trace'}),
+                  section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('z_factor', 'Коэффициент Z', 'number', 0, minimum=0, maximum=2,
-                  show_if={'view': 'pressure_trace'}),
+                  section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('temperature', 'Температура газового столба', 'number', 20, minimum=-80, maximum=300,
-                  unit='°C', show_if={'view': 'pressure_trace'}),
+                  unit='°C', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('atmosphere', 'Атмосферное давление для Ризб', 'number', 0, minimum=0, maximum=2,
-                  unit='бар', show_if={'view': ['pressure_trace', 'buildup']}),
-            Param('hydrostatic_confirm', 'Подтверждено статическое затрубье с сухим газом', 'boolean', False,
-                  show_if={'view': 'pressure_trace'}),
+                  unit='бар', section='Путь давления и параметры газа', show_if=({'view': ['pressure_trace', 'buildup']}, {'view': 'gdi', 'variant': 'trace'})),
+            Param('hydrostatic_confirm', 'Подтверждены сухой газ и связь с интервалом притока', 'boolean', False,
+                  section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'})),
             Param('season', 'Сезон ГДИ', 'choice', '', dynamic=True, depends=('well',), show_if={'view': 'gdi'}, empty='Все сезоны'),
             Param('research', 'Исследование', 'choice', '', dynamic=True, depends=('well', 'season'),
                   show_if={'view': 'gdi'}, empty='Последнее исследование'),
@@ -276,12 +300,14 @@ class ResearchModule(Module):
                   help='Рабочий порог подсказки. Уточните по точности замеров. Близкие дебиты различаются не более чем на 7 %.'),
             Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
                   options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
-                           Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'))),
+                           Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'),
+                           Option('trace', 'Рпл и Рзаб по записям для каждого режима'))),
             Param('diagnosis_eval_q', 'Рабочие дебиты для сравнения', 'text', '', section='Режимы для ГДМ',
                   show_if={'view': 'gdi'}, unit='тыс. м³/сут',
                   help='Через пробел или точку с запятой. Пусто — минимум, медиана и максимум измеренных Q.'),
             Param('diagnosis_modes', 'Номера режимов для подбора', 'text', '', section='Режимы для ГДМ',
-                  show_if={'view': 'gdi', 'variant': 'manual'}, help='Введите номера из таблицы «Диагностика режимов», например 2, 3, 5.'),
+                  show_if={'view': 'gdi', 'variant': ['manual', 'trace']},
+                  help='Введите номера из таблицы «Диагностика режимов», например 2, 3, 5. При пересчёте пустой список берёт все рабочие режимы.'),
             Param('gis_seasons', 'Сезоны на планшете', 'multi', [], dynamic=True, depends=('well',),
                   show_if={'view': 'gis'}),
             Param('depth_axis', 'Шкала глубины', 'choice', 'md', show_if={'view': 'gis'},
@@ -297,6 +323,9 @@ class ResearchModule(Module):
                 D.GIS_PACKS if view == 'gis' else D.GDI_REPORT if view == 'reports' else D.GDI)
         if name == 'report':
             return ['', *(label for label, _ in documents(data, params['well']))]
+        if name in ('pressure_flow_record', 'pressure_static_record'):
+            _, original = selected(data.raw.get(D.GDI), params)
+            return ['', *regime_pressure.trace_choices(data, str(original.well.iloc[0]))] if original is not None else ['']
         if name == 'record':
             return ['', *(label for label, _ in signals.records(data, kind, params['well']))]
         if name == 'las_passes':
@@ -399,6 +428,14 @@ class ResearchModule(Module):
         comparison = []
         row = fit.iloc[0]
         fit_choices = fit_comparison.variants(diagnosis, params, row, threshold)
+        if params['variant'] == 'trace':
+            try:
+                corrected, audit, segments = regime_pressure.calculate(data, diagnosis, params)
+                regime_pressure.add_results(result, audit, segments, key.rsplit('[', 1)[-1].rstrip(']'))
+                model = regime_pressure.fit(corrected, audit, threshold)
+                fit_choices.append(('trace', 'По пересчитанным давлениям', corrected, model, 'По исходным записям'))
+            except ParamError as exc:
+                result.notes.append(Note(str(exc), 'warning'))
         fit_comparison.add_comparison(result, fit_choices, params)
         result.tables.append(mode_audit(original, data.excluded, row))
         for label, field in (('a', 'a'), ('b', 'b'), ('R²', 'r2')):
@@ -426,7 +463,8 @@ class ResearchModule(Module):
         if accepted:
             result.tables.append(Table('research-accepted', 'Последний принятый вариант', pd.DataFrame([{
                 'variant': {'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
-                            'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам'}.get(saved.get('variant'), ''),
+                            'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам',
+                            'trace': 'Рпл и Рзаб по записям для каждого режима'}.get(saved.get('variant'), ''),
                 'a': accepted['a'], 'b': accepted['b'], 'r2': accepted['r2'],
                 'revision': accepted['source_revision'], 'points': len(accepted['included_points']),
             }]), [Column('variant', 'Вариант'), Column('a', 'a', kind='number'), Column('b', 'b', kind='number'),
@@ -467,7 +505,11 @@ class ResearchModule(Module):
         threshold = data.settings.get('r2_threshold', .95)
         diagnostic = params['variant'] in ('recommended', 'manual')
         diagnosis = diagnostics.diagnose(original, data, params)
-        if diagnostic:
+        from_traces = params['variant'] == 'trace'
+        if from_traces:
+            points, audit, _ = regime_pressure.calculate(data, diagnosis, params)
+            fit = regime_pressure.fit(points, audit, threshold, approve=True)
+        elif diagnostic:
             points, fit = diagnosis.selection(params, threshold)
         else:
             fit = calculation.analyze_study(points, threshold)
@@ -487,7 +529,9 @@ class ResearchModule(Module):
                                   'A': a * bar**2, 'B': b * bar**2})
         accepted = {'a': a, 'b': b, 'r2': plain(fit['r2_' + suffix]), 'included_points': points['_point_id'].tolist(),
                     'gdm_modes': gdm_modes, 'source_revision': data.revision, 'method': 'Двучленное уравнение ΔP² = aQ + bQ²'}
-        if not diagnostic and (diagnosis.unresolved or diagnosis.special or diagnosis.blocked.intersection(diagnosis.active)
+        if from_traces:
+            accepted['pressure_estimates'] = json.loads(audit.to_json(orient='records', date_format='iso'))
+        if not diagnostic and not from_traces and (diagnosis.unresolved or diagnosis.special or diagnosis.blocked.intersection(diagnosis.active)
                                or not diagnosis.comparable) and gdm_modes:
             accepted['gdm_modes'] = []
             accepted['gdm_note'] = ('Исходный вариант сохранён для сверки. Для ГДМ проверьте противоречивые режимы '

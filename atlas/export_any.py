@@ -268,7 +268,7 @@ def routes(projects, E, compute) -> list:
         base = spec.coerce(params)
         kinds = [p for p in spec.params if p.chart_kind and len(p.options) > 1]
         modes = []
-        for name in dict.fromkeys(k for p in kinds for k in (p.show_if or {})):
+        for name in dict.fromkeys(k for p in kinds for condition in p.visibility_conditions() for k in condition):
             mode = next((p for p in spec.params if p.name == name and not p.chart_kind and p.kind == 'choice' and p.options), None)
             if mode is not None:
                 modes.append(mode)
@@ -281,7 +281,7 @@ def routes(projects, E, compute) -> list:
             now = {**base, **over}
             out.append((over, label))
             for p in kinds:
-                if p.show_if and any((now.get(k) not in v) if isinstance(v, (list, tuple)) else now.get(k) != v for k, v in p.show_if.items()):
+                if not p.visible(now):
                     continue
                 for o in p.options:
                     if o.value != now.get(p.name):

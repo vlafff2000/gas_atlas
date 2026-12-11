@@ -66,15 +66,15 @@ def model_values(model):
 
 
 def add_comparison(result, choices, params):
-    if not choices or len(choices) == 1 and not params['diagnosis_eval_q'].strip():
+    if not choices or len(choices) == 1 and choices[0][0] == 'all' and not params['diagnosis_eval_q'].strip():
         return
-    _, _, full, baseline, _ = choices[0]
+    first, _, full, baseline, _ = choices[0]
     try:
         rates = working_rates(params['diagnosis_eval_q'], full.q)
     except ParamError as exc:
         result.notes.append(Note(str(exc), 'warning'))
         return
-    a0, b0, _ = model_values(baseline)
+    a0, b0, _ = model_values(baseline) if first == 'all' else (None, None, None)
     pres = plain(full.p_res.dropna().median())
     coefficients, prediction = [], []
     for _, name, points, model, status in choices:
@@ -107,14 +107,20 @@ def add_comparison(result, choices, params):
 
 
 def decorate_variants(chart, orientation, choices):
-    seen = {tuple(choices[0][2].index)} if choices else set()
-    for key, label, rows, model, status in choices[1:]:
+    seen = set()
+    for key, label, rows, model, status in choices:
+        if key == 'all':
+            seen.add(tuple(rows.index))
+            continue
         numbers = tuple(rows.index)
         a, b, _ = model_values(model)
-        if numbers in seen or a is None or b is None:
+        if (key != 'trace' and numbers in seen) or a is None or b is None:
             continue
         seen.add(numbers)
         q = np.linspace(float(rows.q.min()), float(rows.q.max()), 80)
         y = a + b * q if orientation == 'linear' else a * q + b * q**2
+        if key == 'trace':
+            observed = rows.dp2 / rows.q if orientation == 'linear' else rows.dp2
+            chart.series.append(Series('Пересчитанные режимы', rows.q.tolist(), observed.tolist(), 'points', color='#8251b3'))
         chart.series.append(Series(label, q.tolist(), y.tolist(), 'line', width=2.5, dashed=status != 'Можно утвердить',
                                    color='#008a70' if key == 'recommended' else '#b45309', tooltip=status))
