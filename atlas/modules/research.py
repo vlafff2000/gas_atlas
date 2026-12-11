@@ -12,7 +12,7 @@ from ..contract import Column, Module, ModuleSpec, Note, Option, Param, ParamErr
 from ..domain import DatasetKind as D
 from .gdi import GdiModule, coefficient_columns, study_label, well_key
 from .gis import GisModule
-from . import _research_signals as signals, gis_an_tables
+from . import _research_diagnostics as diagnostics, _research_signals as signals, gis_an_tables
 
 
 def studies(frame, params):
@@ -139,7 +139,8 @@ class ResearchModule(Module):
     spec = ModuleSpec(
         id='research', title='Рабочее место ГИС и ГДИ', group='Исследования скважин', order=29,
         description='Реестр ГДИ, сверка интерпретации и планшет ГИС по данным выбранного проекта.',
-        optional=(D.GDI, D.GDI_TRACE, D.GDI_REPORT, D.GIS_REPORT, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS, D.WELL_GEO, D.GIS_ANNOTATIONS),
+        optional=(D.GDI, D.GDI_TRACE, D.GDI_REPORT, D.GIS_REPORT, D.GIS_LAS, D.GIS_PACKS, D.GIS_INTERVALS,
+                  D.WELL_GEO, D.GIS_ANNOTATIONS, D.CONSTRUCTION),
         save_label='Принять вариант ГДИ',
         params=(
             Param('view', 'Раздел', 'choice', 'gdi', chart_kind=True,
@@ -172,11 +173,11 @@ class ResearchModule(Module):
             Param('regime_min_minutes', 'Минимальная длительность режима', 'number', 5, minimum=.01, maximum=1440,
                   unit='мин', section='Разметка', show_if={'view': 'trace', 'regime_mode': 'auto'}),
             Param('regime_tail_min', 'Интервал в конце режима', 'number', 5, minimum=.01, maximum=1440,
-                  unit='мин', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
+                  unit='мин', section='Проверка стабилизации', show_if={'view': ['trace', 'gdi']}),
             Param('regime_max_slope', 'Допустимый модуль тренда', 'number', .1, minimum=0, maximum=100,
-                  unit='бар/ч', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
+                  unit='бар/ч', section='Проверка стабилизации', show_if={'view': ['trace', 'gdi']}),
             Param('regime_max_range', 'Допустимый размах давления', 'number', .2, minimum=0, maximum=100,
-                  unit='бар', section='Разметка', show_if={'view': 'trace', 'regime_mode': ['auto', 'manual']}),
+                  unit='бар', section='Проверка стабилизации', show_if={'view': ['trace', 'gdi']}),
             Param('shut_in', 'Остановка (UTC)', 'text', '', show_if={'view': 'buildup'},
                   help='Введите дату и время по журналу в формате ГГГГ-ММ-ДД ЧЧ:ММ:СС.'),
             Param('shut_end', 'До (UTC)', 'text', '', show_if={'view': 'buildup'},
@@ -257,8 +258,20 @@ class ResearchModule(Module):
             Param('season', 'Сезон ГДИ', 'choice', '', dynamic=True, depends=('well',), show_if={'view': 'gdi'}, empty='Все сезоны'),
             Param('research', 'Исследование', 'choice', '', dynamic=True, depends=('well', 'season'),
                   show_if={'view': 'gdi'}, empty='Последнее исследование'),
-            Param('variant', 'Вариант для принятия', 'choice', 'calculated', show_if={'view': 'gdi'},
-                  options=(Option('calculated', 'Подбор по точкам'), Option('report', 'Коэффициенты отчёта'))),
+            Param('diagnosis_order', 'Порядок строк проверен по журналу ГДИ', 'boolean', False, section='Диагностика ГДИ',
+                  show_if={'view': 'gdi'}, help='Подтвердите, только если строки базы идут в порядке испытания. '
+                  'Если заданы интервалы всех строк, порядок берётся из времени начала режимов.'),
+            Param('diagnosis_windows', 'Связать режимы с исходными записями', 'text', '', section='Диагностика ГДИ',
+                  show_if={'view': 'gdi'}, help='Одна строка на режим: номер из таблицы; начало UTC; конец UTC. '
+                  'Время: ГГГГ-ММ-ДД ЧЧ:ММ:СС. Подойдут загруженные записи этой скважины с пересечением по времени.'),
+            Param('diagnosis_dp2_pct', 'Значимое различие ΔP²', 'number', 10., minimum=1, maximum=50, unit='%',
+                  section='Диагностика ГДИ', show_if={'view': 'gdi'},
+                  help='Рабочий порог подсказки. Уточните по точности замеров. Близкие дебиты различаются не более чем на 7 %.'),
+            Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
+                  options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
+                           Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'))),
+            Param('diagnosis_modes', 'Номера режимов для подбора', 'text', '', section='Режимы для ГДМ',
+                  show_if={'view': 'gdi', 'variant': 'manual'}, help='Введите номера из таблицы «Диагностика режимов», например 2, 3, 5.'),
             Param('gis_seasons', 'Сезоны на планшете', 'multi', [], dynamic=True, depends=('well',),
                   show_if={'view': 'gis'}),
             Param('depth_axis', 'Шкала глубины', 'choice', 'md', show_if={'view': 'gis'},
@@ -353,6 +366,25 @@ class ResearchModule(Module):
             result.notes.append(Note('Все точки исследования исключены. Их можно восстановить в таблице режимов.'))
             return result
         fit = calculation.analyze(points, threshold)
+        diagnosis = diagnostics.diagnose(original, data, params)
+        diagnosis.add_tables(result, threshold)
+        context = diagnostics.construction_context(data, str(original.iloc[0].well), original.iloc[0].date)
+        if context:
+            result.notes.append(Note(context))
+        preview = None
+        if params['variant'] in ('recommended', 'manual') or diagnosis.candidates and params['variant'] == 'calculated':
+            try:
+                scope = params if params['variant'] != 'calculated' else {'variant': 'recommended'}
+                preview = diagnosis.selection(scope, threshold)
+            except ParamError as exc:
+                if params['variant'] != 'calculated':
+                    result.notes.append(Note(str(exc), 'warning'))
+        if preview is not None:
+            picked, model = preview
+            result.tables.append(Table('research-selected-fit', 'Подбор по выбранным режимам', pd.DataFrame([{
+                'modes': ', '.join(map(str, picked.index)), 'a': model['a_calc'], 'b': model['b_calc'], 'r2': model['r2_calc'],
+            }]), [Column('modes', 'Номера режимов'), Column('a', 'a', kind='number'),
+                  Column('b', 'b', kind='number'), Column('r2', 'R²', kind='number')]))
         result.tables.append(Table('research-fit', 'Коэффициенты и качество', fit, coefficient_columns()))
         comparison = []
         row = fit.iloc[0]
@@ -373,12 +405,15 @@ class ResearchModule(Module):
                                       curves=True, db_curves=True, show_excluded=True))
             chart.id = f'research-{study_id}-{orientation}'
             chart.title = f'Скважина {well} · {title}'
+            diagnosis.decorate(chart, orientation, preview)
             result.charts.append(chart)
+        result.charts.extend(diagnosis.trace_charts(study_id))
         saved = last_accepted(data, key, self.history_action)
         accepted = saved.get('accepted')
         if accepted:
             result.tables.append(Table('research-accepted', 'Последний принятый вариант', pd.DataFrame([{
-                'variant': 'Подбор по точкам' if saved.get('variant') == 'calculated' else 'Коэффициенты отчёта',
+                'variant': {'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
+                            'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам'}.get(saved.get('variant'), ''),
                 'a': accepted['a'], 'b': accepted['b'], 'r2': accepted['r2'],
                 'revision': accepted['source_revision'], 'points': len(accepted['included_points']),
             }]), [Column('variant', 'Вариант'), Column('a', 'a', kind='number'), Column('b', 'b', kind='number'),
@@ -394,7 +429,15 @@ class ResearchModule(Module):
                 result.notes.append(Note('Таблица «Принятые режимы для ГДМ»: давление в барах, Q в м³/сут, '
                                          'коэффициенты A и B для расхода в тыс. м³/сут.'))
             else:
-                result.notes.append(Note('Для передачи режимов в ГДМ нужны положительный Q и пара давлений Рпл > Рзаб.'))
+                message = accepted.get('gdm_note') or 'Для передачи режимов в ГДМ нужны положительный Q и пара давлений Рпл > Рзаб.'
+                result.notes.append(Note(message))
+            if accepted.get('mode_review'):
+                decisions = pd.DataFrame(accepted['mode_review'])
+                decisions['findings'] = decisions['findings'].map('; '.join)
+                decisions['included'] = decisions['included'].map({True: 'Да', False: 'Нет'})
+                result.tables.append(Table('research-decisions', 'Утверждённый отбор режимов', decisions, [
+                    Column('mode', 'Строка режима', kind='number'), Column('included', 'В подборе'),
+                    Column('findings', 'Наблюдения на момент принятия')]))
         if row.by_coef:
             result.notes.append(Note('Для исследования есть коэффициенты отчёта. Подбор по замерам недоступен.'))
         return result
@@ -408,14 +451,20 @@ class ResearchModule(Module):
         points = original[~original['_point_id'].isin(data.excluded)]
         if points.empty:
             raise ParamError('Все точки исследования исключены.')
-        fit = calculation.analyze_study(points, data.settings.get('r2_threshold', .95))
-        suffix = 'calc' if params['variant'] == 'calculated' else 'db'
+        threshold = data.settings.get('r2_threshold', .95)
+        diagnostic = params['variant'] in ('recommended', 'manual')
+        diagnosis = diagnostics.diagnose(original, data, params)
+        if diagnostic:
+            points, fit = diagnosis.selection(params, threshold)
+        else:
+            fit = calculation.analyze_study(points, threshold)
+        suffix = 'db' if params['variant'] == 'report' else 'calc'
         a, b = plain(fit['a_' + suffix]), plain(fit['b_' + suffix])
         if a is None or b is None:
             raise ParamError('У выбранного варианта нет коэффициентов.')
         gdm_modes = []
         if {'p_res', 'p_bh'} <= set(points):
-            bar = .980665  # кгс/см² → бар
+            bar = diagnostics.BAR
             for point in points.itertuples():
                 q, reservoir, bottom = map(plain, (point.q, point.p_res, point.p_bh))
                 if q is None or reservoir is None or bottom is None or q <= 0 or not reservoir > bottom > 0:
@@ -423,6 +472,14 @@ class ResearchModule(Module):
                 gdm_modes.append({'well': str(point.well), 'date': point.date.date().isoformat(),
                                   'wbp': reservoir * bar, 'bhp': bottom * bar, 'Q': q * 1000,
                                   'A': a * bar**2, 'B': b * bar**2})
-        return {**params, 'research': key, 'accepted': {'a': a, 'b': b, 'r2': plain(fit['r2_' + suffix]),
-                 'included_points': points['_point_id'].tolist(), 'gdm_modes': gdm_modes, 'source_revision': data.revision,
-                 'method': 'Двучленное уравнение ΔP² = aQ + bQ²'}}
+        accepted = {'a': a, 'b': b, 'r2': plain(fit['r2_' + suffix]), 'included_points': points['_point_id'].tolist(),
+                    'gdm_modes': gdm_modes, 'source_revision': data.revision, 'method': 'Двучленное уравнение ΔP² = aQ + bQ²'}
+        if not diagnostic and (diagnosis.unresolved or diagnosis.special or diagnosis.blocked.intersection(diagnosis.active)
+                               or not diagnosis.comparable) and gdm_modes:
+            accepted['gdm_modes'] = []
+            accepted['gdm_note'] = ('Исходный вариант сохранён для сверки. Для ГДМ проверьте противоречивые режимы '
+                                    'и примите подбор с учётом диагностики или по выбранным режимам.')
+        if diagnostic:
+            accepted['mode_review'] = [{'mode': n, 'included': n in points.index, 'point_id': point['_point_id'],
+                                        'findings': diagnosis.signs[n]} for n, point in diagnosis.rows.iterrows()]
+        return {**params, 'research': key, 'accepted': accepted}
