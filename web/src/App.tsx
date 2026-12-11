@@ -439,6 +439,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       else if (next.well !== params.well && next.research === params.research && next.view === params.view)
         next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
+      if (next.research !== params.research || next.well !== params.well || next.season !== params.season)
+        next = { ...next, diagnosis_order: false, diagnosis_windows: '', diagnosis_modes: '' }
     }
     for (const p of spec.params) {
       if (p.setting && next[p.name] !== params?.[p.name]) {
