@@ -378,7 +378,18 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
     """
     import io
     from openpyxl import Workbook
-    from openpyxl.chart import BarChart, Reference, ScatterChart, Series as XSeries
+    wb = Workbook()
+    wb.remove(wb.active)
+    add_chart_sheets(wb, chart, 'Данные', 'График')
+    return_name = f'{safe_name(plain(chart.title))}.xlsx'
+    buffer = io.BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue(), return_name, XLSX
+
+
+def add_chart_sheets(wb, chart: Chart, data_title: str, chart_title: str) -> None:
+    """Общие редактируемые диаграммы для одиночной выгрузки и отчёта."""
+    from openpyxl.chart import BarChart, LineChart, Reference, ScatterChart, Series as XSeries
     from openpyxl.chart.shapes import GraphicalProperties
     from openpyxl.styles import Alignment, Font
 
@@ -386,9 +397,7 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
     right = chart.right_axes()
     unit_of = {'y': chart.y.unit, **{name: spec.unit for name, spec in right}}
     title_of = {'y': yl, **{name: plain(axis_title(spec.label, spec.unit)) for name, spec in right}}
-    wb = Workbook()
-    data = wb.active
-    data.title = 'Данные'
+    data = wb.create_sheet(data_title)
     category = chart.x.scale == 'category'
     plotted: list[tuple[Series, int, int, int, int]] = []       # ряд, колонка X, колонка Y, первая и последняя строка
     if category:
@@ -429,7 +438,10 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
     data.freeze_panes = 'A2'
 
     def build(items, secondary: bool):
-        if category:
+        lines = category and all(item[0].kind in ('line', 'points') for item in items)
+        if lines:
+            part = LineChart()
+        elif category:
             part = BarChart()
             part.type = 'col'
             if any(s.stack for s, *_ in items):
@@ -441,6 +453,11 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
             values = Reference(data, min_col=cy, min_row=1, max_row=r1)
             if category:
                 one = XSeries(values, title_from_data=True)
+                if lines:
+                    one.smooth = False
+                    one.marker.symbol = 'circle' if s.markers or s.kind == 'points' else 'none'
+                    if s.kind == 'points':
+                        one.graphicalProperties.line.noFill = True
             else:
                 one = XSeries(Reference(data, min_col=cy, min_row=r0, max_row=r1), Reference(data, min_col=cx, min_row=r0, max_row=r1),
                               title=plain(s.name))
@@ -454,13 +471,13 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
                     one.graphicalProperties.line.width = 19050
             color = ((s.look or {}).get('color') or (series_color(s.color) if s.color else PALETTE[(n + (3 if secondary else 0)) % len(PALETTE)])).lstrip('#')
             if color:
-                if category:
+                if category and not lines:
                     one.graphicalProperties.solidFill = color
                 elif s.kind == 'points':
                     one.marker.graphicalProperties = GraphicalProperties(solidFill=color)
                 else:
                     one.graphicalProperties.line.solidFill = color
-            style_series(one, s.look or {}, category, s.kind, color)
+            style_series(one, s.look or {}, category and not lines, s.kind, color)
             part.series.append(one)
         if category:                                       # подписи оси X — названия категорий из первого столбца, не номера строк
             part.set_categories(Reference(data, min_col=1, min_row=2, max_row=items[0][4]))
@@ -495,12 +512,8 @@ def _chart_xlsx(chart: Chart) -> tuple[bytes, str, str]:
             if second:
                 style_axis(secondary.y_axis, right[0][1].style, right[0][1], base, ' · '.join(title_of[name] for name, _ in right), None)
             style_chart(main, base, plain(chart.title))
-        sheet = wb.create_sheet('График')
+        sheet = wb.create_sheet(chart_title)
         sheet.add_chart(main, 'A1')
-    return_name = f'{safe_name(plain(chart.title))}.xlsx'
-    buffer = io.BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue(), return_name, XLSX
 
 
 def chart_csv(chart: Chart) -> tuple[bytes, str, str]:

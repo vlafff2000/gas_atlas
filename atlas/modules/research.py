@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import json
-from hashlib import sha256
 
 import pandas as pd
 
 from atlas.engine.modules import gdi as calculation
 
-from ..contract import Column, Module, ModuleSpec, Note, Option, Param, ParamError, Result, Table, plain
+from ..contract import Column, Module, ModuleSpec, Note, Option, Param, ParamError, Result, Stat, Table, plain
 from ..domain import DatasetKind as D
-from .gdi import GdiModule, coefficient_columns, study_label, well_key
+from .gdi import GdiModule, coefficient_columns, study_key, well_key
 from .gis import GisModule
+from . import _research_stability as stability
 from . import _research_diagnostics as diagnostics, _research_fit_comparison as fit_comparison
 from . import _research_regime_pressure as regime_pressure, _research_signals as signals, gis_an_tables
 
@@ -29,10 +29,7 @@ def studies(frame, params):
         well, date, method, study = key
         if pd.isna(date):
             continue
-        label = f'№ {well} · {study_label(date, method, study)}'
-        # Метка может совпасть у двух записей одного дня, идентификатор — нет.
-        digest = sha256(json.dumps([str(v) for v in key], ensure_ascii=False).encode()).hexdigest()[:16]
-        yield f'{label} [{digest}]', group
+        yield study_key(key), group
 
 
 def selected(raw, params):
@@ -158,9 +155,9 @@ class ResearchModule(Module):
         save_label='Принять вариант ГДИ',
         params=(
             Param('view', 'Раздел', 'choice', 'gdi', chart_kind=True,
-                  options=(Option('gdi', 'Исследования ГДИ'), Option('reports', 'Отчёты ГИС и ГДИ'), Option('gis', 'Планшет ГИС'),
-                           Option('las', 'Кривые LAS'), Option('trace', 'Исходные записи давления'),
-                           Option('buildup', 'КВД'), Option('pressure_trace', 'Пересчёт давления'))),
+                  options=(Option('gdi', 'Карточка ГДИ'), Option('trace', 'Записи давления'),
+                           Option('pressure_trace', 'Пересчёт давления'), Option('buildup', 'КВД'),
+                           Option('reports', 'Отчёты'), Option('las', 'Кривые LAS'), Option('gis', 'Планшет ГИС'))),
             Param('well', 'Скважина', 'choice', '', dynamic=True, depends=('view',), empty='Все скважины'),
             Param('record', 'Запись', 'choice', '', dynamic=True, depends=('view', 'well'),
                   show_if={'view': SIGNAL_VIEWS}, empty='Первая доступная запись'),
@@ -307,7 +304,11 @@ class ResearchModule(Module):
             Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
                   options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
                            Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'),
-                           Option('trace', 'Рзаб по записям, общее Рпл'))),
+                           Option('huber', stability.LABEL), Option('trace', 'Рзаб по записям, общее Рпл'))),
+            Param('huber_pct', 'Порог Хьюбера', 'number', 5., minimum=0.1, maximum=50, unit='%',
+                  section='Режимы для ГДМ', show_if={'view': 'gdi', 'variant': 'huber'},
+                  help='Доля от медианы по ступеням медианных ΔP²/Q. Выше порога влияние отклонения ограничено. '
+                       'Каждая ступень имеет одинаковый суммарный вес. Минимум четыре ступени, для проверки устойчивости пять.'),
             Param('diagnosis_eval_q', 'Рабочие дебиты для сравнения', 'text', '', section='Режимы для ГДМ',
                   show_if={'view': 'gdi'}, unit='тыс. м³/сут',
                   help='Через пробел или точку с запятой. Пусто — минимум, медиана и максимум измеренных Q.'),
@@ -324,7 +325,7 @@ class ResearchModule(Module):
     )
 
     def options(self, name, data, params):
-        view = params['view']
+        view = params.get('view', 'gdi')
         kind = (D.GIS_LAS if view == 'las' else D.GDI_TRACE if view in TRACE_VIEWS else
                 D.GIS_PACKS if view == 'gis' else D.GDI_REPORT if view == 'reports' else D.GDI)
         if name == 'report':
@@ -401,6 +402,7 @@ class ResearchModule(Module):
         if original is None:
             result.notes.append(Note('Выберите исследование из текущей выборки.'))
             return result
+        result.summary.append(Stat('Исследование', key.rsplit(' [', 1)[0]))
         points = original[~original['_point_id'].isin(data.excluded)]
         threshold = data.settings.get('r2_threshold', .95)
         modes = GdiModule.point_table(original, data.excluded)
@@ -442,6 +444,7 @@ class ResearchModule(Module):
                 fit_choices.append(('trace', 'По пересчитанным давлениям', corrected, model, 'По исходным записям'))
             except ParamError as exc:
                 result.notes.append(Note(str(exc), 'warning'))
+        stability.review(result, diagnosis, params, threshold, fit_choices)
         fit_comparison.add_comparison(result, fit_choices, params)
         result.tables.append(mode_audit(original, data.excluded, row))
         for label, field in (('a', 'a'), ('b', 'b'), ('R²', 'r2')):
@@ -468,7 +471,7 @@ class ResearchModule(Module):
         accepted = saved.get('accepted')
         if accepted:
             result.tables.append(Table('research-accepted', 'Последний принятый вариант', pd.DataFrame([{
-                'variant': {'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
+                'variant': {'huber': stability.LABEL, 'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
                             'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам',
                             'trace': ('Рзаб по записям, общее Рпл' if accepted.get('pressure_reservoir_source')
                                       else 'Ранее принятые Рпл по режимам')}.get(saved.get('variant'), ''),
@@ -520,6 +523,8 @@ class ResearchModule(Module):
         if from_traces:
             points, audit, _ = regime_pressure.calculate(data, diagnosis, params)
             fit = regime_pressure.fit(points, audit, threshold, approve=True)
+        elif params['variant'] == 'huber':
+            points, fit = stability.robust_selection(diagnosis, params, threshold, approve=True)
         elif diagnostic:
             points, fit = diagnosis.selection(params, threshold)
         else:
@@ -540,6 +545,9 @@ class ResearchModule(Module):
                                   'A': a * bar**2, 'B': b * bar**2})
         accepted = {'a': a, 'b': b, 'r2': plain(fit['r2_' + suffix]), 'included_points': points['_point_id'].tolist(),
                     'gdm_modes': gdm_modes, 'source_revision': data.revision, 'method': 'Двучленное уравнение ΔP² = aQ + bQ²'}
+        if params['variant'] == 'huber':
+            accepted['method'] = stability.LABEL
+            accepted['huber_pct'] = params['huber_pct']
         if from_traces:
             accepted['pressure_reservoir_source'] = params['pressure_reservoir_source']
             accepted['pressure_estimates'] = json.loads(audit.to_json(orient='records', date_format='iso'))

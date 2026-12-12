@@ -330,6 +330,8 @@ export const api = {
     chartPng(`/api/modules/${module}/export`, { project, params, target: 'chart', id: chart, format: 'png', dpi: 300, view }),
   exportCharts: (module: string, project: string, params: Params, layout: 'zip' | 'sheet', cols = 2) =>
     download(`/api/modules/${module}/export`, { project, params, target: 'charts', layout, cols }),
+  exportLab: (project: string, params: Params, revision: number) =>
+    download('/api/modules/production_lab/export', { project, params, target: 'lab', revision }),
   exportTables: (module: string, project: string, params: Params, table?: string, format: 'xlsx' | 'csv' = 'xlsx') =>
     download(`/api/modules/${module}/export`, { project, params, target: 'tables', id: table, format }),
 }

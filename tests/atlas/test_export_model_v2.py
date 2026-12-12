@@ -28,10 +28,10 @@ def png(f):
 BASE = png(figure())
 
 # поле модели → (куда пишется, пример значения). Поля оси лежат в style.axes.y, поля графика — в style.chart.
-AXIS = {'ticks': 'in', 'minor_ticks': 'out', 'line': False, 'line_color': '#cc0000', 'line_width': 3, 'label_rotate': 45,
+AXIS = {'title_visible': False, 'ticks': 'in', 'minor_ticks': 'out', 'line': False, 'line_color': '#cc0000', 'line_width': 3, 'label_rotate': 45,
         'units': 'thousands', 'title_place': 'end', 'decimals': 3, 'tick_size': 14, 'title_size': 16, 'title_bold': True,
         'title_italic': True, 'tick_bold': True, 'tick_italic': True, 'font': 'calibri', 'color': '#2255aa', 'minor_step': 0.25, 'cross': 1.5}
-CHART = {'subtitle': 'Подзаголовок', 'legend_columns': 1, 'legend_border': True, 'legend_background': '#ffffcc', 'grid_dash': 'dash',
+CHART = {'title_visible': False, 'subtitle': 'Подзаголовок', 'legend_columns': 1, 'legend_border': True, 'legend_background': '#ffffcc', 'grid_dash': 'dash',
          'minor_grid_dash': 'dot', 'border_color': '#aa0000', 'border_width': 4, 'plot_border_color': '#00aa00', 'plot_border_width': 3,
          'title_size': 20, 'title_bold': True, 'title_color': '#aa00aa', 'title_align': 'center', 'font': 'calibri', 'text_color': '#115599',
          'legend_size': 12, 'grid_color': '#ff0000', 'grid_width': 2, 'minor_grid_color': '#00ff00', 'minor_grid_width': 1,
@@ -48,7 +48,11 @@ SEPARATE = {'y_fit', 'y_intervals', 'table_cells', 'category_names', 'category_w
 
 def test_every_model_field_is_covered():
     """Новое поле модели без проверки отрисовки в файле не проходит: добавь пример или внеси в SEPARATE с причиной."""
-    known = set(AXIS) | SEPARATE
+    # У обычной Y нет полуосей. Отдельный рендер Y2 проверяет test_response_axis_labels.py.
+    surface = {f'surface_{part}_{field}' for part in ('pressure', 'level')
+               for field in ('title', 'visible', 'size', 'color', 'font', 'bold', 'italic', 'rotation',
+                             'line_color', 'tick_color')}
+    known = set(AXIS) | SEPARATE | surface
     assert set(chart_style.AXIS_FMT) <= known, set(chart_style.AXIS_FMT) - known
     known = set(CHART) | SEPARATE
     assert set(chart_style.CHART_FMT) <= known, set(chart_style.CHART_FMT) - known

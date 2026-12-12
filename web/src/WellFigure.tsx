@@ -115,7 +115,7 @@ export function WellSchematic({ s: root }: { s: Schematic }) {
         <button type="button" disabled={at >= dates.length - 1} onClick={() => setPicked(dates[at + 1])} aria-label="Следующий замер">▶</button>
         <span className="muted small">Насыщение пласта и ствола — на дату исследования; коллектор — по последнему замеру пачки. Нет записи на дату — колонка пустая.</span>
       </div>)}
-    <svg ref={zoom.ref} className="well-schematic zoomable" viewBox={`0 0 ${W} ${H}`} role="img"
+    <div className="construction-layout"><svg ref={zoom.ref} className="well-schematic zoomable" viewBox={`0 0 ${W} ${H}`} role="img"
          aria-label="Схема забойной части: эксплуатационная колонна, НКТ, фильтр, интервалы расширки, забой">
       <defs>
         <pattern id="pp-slots" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -162,6 +162,15 @@ export function WellSchematic({ s: root }: { s: Schematic }) {
         </g>))}
       </g>
     </svg>
+    <div className="construction-table"><h3>Элементы конструкции</h3>
+      {[true, false].map(group => <section key={String(group)}><h4>{group ? 'Колонны и НКТ' : 'Остальные элементы'}</h4>
+        <table><thead><tr><th>Элемент</th><th>Начало, м</th><th>Подошва, м</th><th>Наружный диаметр, мм</th><th>Внутренний диаметр, мм</th></tr></thead>
+          <tbody>{(base.construction_rows ?? []).filter(r => r.column === group).map((r, i) => <tr key={i}>
+            <td>{r.element}</td>{[r.top, r.bottom, r.od, r.id].map((v, j) => <td key={j}>{v == null ? '—' : v.toLocaleString('ru-RU')}</td>)}
+          </tr>)}</tbody></table>
+        {!(base.construction_rows ?? []).some(r => r.column === group) && <p>Нет данных</p>}
+      </section>)}
+    </div></div>
     </div>
   )
 }

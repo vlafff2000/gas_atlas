@@ -114,7 +114,7 @@ def decorate_variants(chart, orientation, choices):
             continue
         numbers = tuple(rows.index)
         a, b, _ = model_values(model)
-        if (key != 'trace' and numbers in seen) or a is None or b is None:
+        if (key not in ('trace', 'huber') and numbers in seen) or a is None or b is None:
             continue
         seen.add(numbers)
         q = np.linspace(float(rows.q.min()), float(rows.q.max()), 80)

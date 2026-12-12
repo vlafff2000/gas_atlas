@@ -1,3 +1,4 @@
+import { studyGroup, studySpaces } from './studySpaces'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { UndoButtons, useUndo, useUndoValue } from './useUndo'
 import { swapEntry } from './undoStack'
@@ -102,10 +103,15 @@ export function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+  const spaces = studySpaces(modules ?? [], project)
+  const space = !page && studySpaces(modules ?? [], project, spec?.id).find(s => s.tabs.some(t => t.id === spec?.id))
   const sections = useMemo<Section[]>(() => [
+    ...(!hiddenGroups.has(studyGroup) ? spaces.flatMap(s => s.tabs.map(t => ({
+      id: t.id, title: t.title, group: s.title, hint: t.label + ' ' + s.title,
+    }))) : []),
     { id: '@import', title: 'Импорт данных', group: 'Данные', hint: 'загрузка файлов' },
     { id: '@help', title: 'Справка: форматы данных', group: 'Данные', hint: 'какие файлы и колонки принимает каждый модуль FAQ' },
-    ...groups.filter(([group]) => !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description }))),
+    ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description }))),
     ...(project && !hiddenGroups.has(PAGES_GROUP) ? PROJECT_PAGES.filter(p => inMenu(p.id, project)).map(p => ({ id: p.id, title: p.title, group: PAGES_GROUP })) : []),
   ], [groups, project, menu])
 
@@ -150,11 +156,17 @@ export function App() {
         <nav aria-label="Разделы">
           <section><h2>Данные</h2><ul><li><a href="#/@import" aria-current={page?.startsWith('@import') ? 'page' : undefined}>Импорт данных</a></li>
             <li><a href="#/@help" aria-current={page?.startsWith('@help') ? 'page' : undefined}>Справка: форматы данных</a></li></ul></section>
-          {groups.filter(([group, items]) => !hiddenGroups.has(group) && items.some(m => inMenu(m.id, project))).map(([group, items]) => (
+          {groups.filter(([group, items]) => !hiddenGroups.has(group) && (group === studyGroup ? spaces.length > 0 : items.some(m => inMenu(m.id, project)))).map(([group, items]) => (
             <section key={group}>
               <h2>{group}</h2>
               <ul>
-                {items.filter(m => inMenu(m.id, project)).map(m => {
+                {group === studyGroup ? spaces.map(s => {
+                  const current = s.tabs.find(t => !page && t.id === spec?.id)
+                  const target = current ?? s.tabs.find(t => t.ready) ?? s.tabs[0]
+                  return <li key={s.title}><a href={'#/' + target.id} aria-current={current ? 'page' : undefined}
+                    className={s.tabs.some(t => t.ready) ? undefined : 'no-data'}
+                    title={s.tabs.map(t => t.title).join(' · ')}>{s.title}</a></li>
+                }) : items.filter(m => inMenu(m.id, project)).map(m => {
                   const missing = project ? m.needs.filter(n => !project.tables[n]) : []
                   return (
                     <li key={m.id}>
@@ -211,7 +223,16 @@ export function App() {
         ) : spec && project && spec.id === 'overview' && !hasData(project) && !project.demo ? (
           <EmptyProjectSteps project={project} />
         ) : spec && project ? (
-          <ModuleView key={spec.id + project.id} spec={spec} project={project} onProject={updateProject} />
+          <>
+            {space && <header className="study-heading">
+              <h1>{space.title}</h1>
+              {space.tabs.length > 1 && <nav aria-label={space.title}>
+                {space.tabs.map(t => <a key={t.id} href={'#/' + t.id} aria-current={spec.id === t.id ? 'page' : undefined}
+                  title={t.ready ? t.title : t.title + ' · требуется импорт данных'}>{t.label}{!t.ready && ' · нет данных'}</a>)}
+              </nav>}
+            </header>}
+            <ModuleView key={spec.id + project.id} spec={spec} project={project} onProject={updateProject} />
+          </>
         ) : (
           <p className="muted loading-line">Загрузка…</p>
         )}
@@ -263,7 +284,7 @@ function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: P
   const toggleTwo = (on: boolean) => { setTwo(on); remembered.set(`two:${spec.id}`, on) }
   return (
     <>
-      <header className="module-title">
+      {spec.group !== studyGroup && <header className="module-title">
         <div>
           <h1>{spec.title}</h1>
           {spec.description && <p className="lede">{spec.description}</p>}
@@ -274,7 +295,7 @@ function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: P
             <span>Две независимые панели</span>
           </label>
         )}
-      </header>
+      </header>}
       <div className={'panels' + (two ? ' two' : '')}>
         {Array.from({ length: two ? 2 : 1 }, (_, i) => (
           <ModulePanel key={i} panel={i} labelled={two} spec={spec} project={project} onProject={onProject} />
@@ -352,10 +373,14 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       // прежний общий фильтр проекта — начальный фильтр вкладки, у которой своего ещё нет
       const legacy = project.settings.well_filter
       const own = 'well_filter' in local || 'well_filter' in (state.panel ?? {}) || !legacy ? {} : { well_filter: legacy }
-      const query = research ? new URLSearchParams(location.hash.split('?')[1]) : null
+      const query = new URLSearchParams(location.hash.split('?')[1])
       const well = query?.get('well')
-      const fromPassport = well ? { well, well_filter: null, season: '', research: '', gis_seasons: [],
-        view: query?.get('view') === 'gis' ? 'gis' : 'gdi' } : {}
+      const fromPassport = well && (spec.id === 'gdi' || spec.id === 'gdi_trend')
+        ? { wells: [well], well_filter: null, ...(spec.id === 'gdi' ? { seasons: [], date_from: null, date_to: null } : {}) }
+        : research && well ? { well, well_filter: null, season: '', research: query.get('card') ?? '', gis_seasons: [],
+        view: query.get('view') === 'gis' ? 'gis' : 'gdi', record: '', report: '', variant: 'calculated',
+        diagnosis_modes: '', diagnosis_windows: '', diagnosis_journal: '', diagnosis_order: false, diagnosis_steady: false,
+        pressure_static_confirm: false, pressure_static_record: '', pressure_flow_record: '', pressure_static_window: '' } : {}
       setParams(withSettings(spec, { ...base, ...own, ...local, ...fromPassport }, project))
     })
     return () => { alive = false }
@@ -575,6 +600,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
     <section className="panel">
       <div className="panel-head">
         {labelled && <strong>Панель {panel + 1}</strong>}
+        {spec.group === studyGroup && <details className="study-hint"><summary>О разделе</summary>{spec.description}</details>}
         <span className="spacer" />
         {groupNames.length > 1 && <GroupColorsButton groups={groupNames} onChange={() => params && run(params)} />}
         {status.kind === 'running' && <span className="pulse">Считаю…</span>}
@@ -585,12 +611,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       </div>
 
       <ChartKinds spec={spec} values={params} onChange={changeParams} />
-      {research && <ResearchImport key={project.id} project={project.id}
+      {research && <details className="study-import"><summary>Загрузить записи, отчёты или LAS</summary><ResearchImport key={project.id} project={project.id}
         view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record, target, inputs) => {
           onProject(updated)
           setParams(old => old && { ...old, view: target, well, record, research: '', report: '', season: '', las_curves: [],
             las_passes: [], ...inputs, ...(target === 'trace' ? { regime_mode: 'auto', trace_overlay: true } : {}) })
-        }} /> }
+        }} /></details> }
 
 
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}
@@ -601,6 +627,11 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
             onChange={changeParams} />}
 
       <div className="toolbar">
+        {research && params.view === 'gdi' && !!params.well && <a className="study-link"
+          href={'#/gdi?well=' + encodeURIComponent(String(params.well))}>Сравнить ГДИ скв. {String(params.well)} →</a>}
+        {['gdi', 'gdi_trend'].includes(spec.id) && Array.isArray(params.wells) && params.wells.length === 1 &&
+          <a className="study-link" href={'#/research?well=' + encodeURIComponent(String(params.wells[0]))}>
+            Интерпретация скв. {String(params.wells[0])} →</a>}
         {selectable && (
           <label className={'toggle mode' + (excludeMode ? ' on' : '')}>
             <input type="checkbox" checked={excludeMode} onChange={e => setExcludeMode(e.target.checked)} />
@@ -638,6 +669,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         {research && <button type="button" className="quiet" onClick={() => openSecondWindow(spec.id)}>В отдельное окно</button>}
         <UndoButtons undo={pageUndo} />
         {result && spec.save_label && (!research || (params.view === 'gdi' && status.kind === 'done' && result.charts.length > 0)) && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
+        {spec.id === 'production_lab' && result && status.kind === 'done' && result.tables.length > 0 && (
+          <button type="button" className="primary" title="Сводка, тепловая карта, редактируемые графики и все таблицы в одной книге"
+            onClick={() => api.exportLab(project.id, params, result.revision).catch(e => setToast({ text: (e as Error).message, undo: false }))}>
+            Отчёт фонда XLSX
+          </button>
+        )}
         {result && result.tables.length > 0 && (
           <button type="button" className="quiet" onClick={() => api.exportTables(spec.id, project.id, params).catch(e => setToast({ text: (e as Error).message, undo: false }))}>
             Все таблицы XLSX
@@ -682,6 +719,19 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
             </dl>
           )}
           {result.notes.map((n, i) => <div key={i} className={'note ' + n.level}>{n.text}</div>)}
+          {spec.id === 'gdi' && status.kind === 'done' && result.tables.filter(t => t.id === 'gdi-stability').map(t => {
+            const field = (name: string) => t.rows[t.columns.findIndex(c => c.key === name)]
+            const wells = field('well'), errors = field('error')
+            return <label className="toolbar" key={t.id}>Открыть исследование
+              <select value="" onChange={event => { if (event.target.value) location.hash = event.target.value }}>
+                <option value="">По убыванию максимальной ошибки…</option>
+                {field('card').map((card, i) => <option key={String(card)}
+                  value={'#/research?' + new URLSearchParams({well: String(wells[i]), card: String(card)})}>
+                  {String(card).split(' [')[0]} · {typeof errors[i] === 'number' ? Number(errors[i]).toFixed(1) + ' %' : field('status')[i]}
+                </option>)}
+              </select>
+            </label>
+          })}
           <CommandBar result={result} project={project.id} onDone={text => exclusionDone(text, false)} onError={text => setToast({ text, undo: false })} />
           {research && params.view === 'gdi' && status.kind === 'done' &&
             (result.tables.some(table => table.id === 'research-stage-proposals') || result.charts.some(chart => chart.id.includes('-trace-'))) && (

@@ -18,6 +18,7 @@ export interface Shape { t: 'rect' | 'line' | 'poly' | 'frame' | 'text'; x0: num
   col?: 'collector' | 'kg' | 'bore'; date?: string; text?: string; span?: number }      // колонки ГИС: ``date`` — ISO, фигура видна на эту дату; без даты — всегда
 export interface Tag { y: number; at: number; text: string; color: string }
 export interface Schematic {
+  construction_rows?: { element: string; top: number | null; bottom: number | null; od: number | null; id: number | null; column: boolean }[]
   items: { kind: string; label: string; top: number; bottom: number }[]
   notes: string[]; skipped: string[]; top: number; bottom: number; bottom_m: number | null
   shapes?: Shape[]; labels?: Tag[]; covered_m?: number
