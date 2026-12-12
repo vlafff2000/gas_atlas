@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import tempfile
 import threading
@@ -49,6 +50,8 @@ POLICIES = {'new': 'Добавить, совпадения заменить но
             'replace': 'Заменить целиком только импортируемые модули'}
 PRESSURE_MODES = {'add': 'Добавить / обновить объекты', 'scenarios': 'Добавить сценарии к объектам (прежние сохраняются)',
                   'replace': 'Заменить все данные давлений'}
+log = logging.getLogger(__name__)
+
 GGH_MODES = {'merge': 'Добавить; при совпадении «скважина + дата» взять новую запись',
              'replace': 'Заменить все данные ГГХ проекта'}
 DUPLICATES = {'first': 'Первая запись (как в Python-скрипте)', 'last': 'Последняя запись',
@@ -1168,7 +1171,11 @@ class Imports:
         """Файл → лист с шапкой ГГХ (сам находит «Общий» или любой с «№№ скв.» и «Дата отбора») → проверка строк."""
         m = self.projects.manifest(pid)
         item = self.file(body.get('token'))
-        tables = self.tables(item.token, body.get('encoding') or 'auto', body.get('delimiter') or 'auto')
+        try:
+            tables = self.tables(item.token, body.get('encoding') or 'auto', body.get('delimiter') or 'auto')
+        except Exception as exc:
+            log.exception('Не удалось прочитать файл ГГХ %s', item.name)
+            raise ParamError(f'Не удалось прочитать файл ГГХ «{item.name}»: {type(exc).__name__}: {exc}') from exc
         sheets = [n for n, t in tables.items() if t is not None and not t.empty and ggh.find_header(t) is not None]
         out: dict[str, Any] = {'sheets': sheets, 'sheet': None, 'ready': None, 'error': ''}
         sheet = body.get('sheet') if body.get('sheet') in sheets else ggh.find_sheet(tables)
@@ -1179,8 +1186,9 @@ class Imports:
         out['sheet'] = sheet
         try:
             data, notes = ggh.normalize(tables[sheet])
-        except ValueError as e:
-            out['error'] = str(e)
+        except Exception as exc:
+            log.exception('Не удалось разобрать ГГХ %s, лист %s', item.name, sheet)
+            out['error'] = f'Файл «{item.name}», лист «{sheet}»: {type(exc).__name__}: {exc}'
             return out
         issues = pd.DataFrame(notes, columns=['Строка', 'Уровень', 'Причина'])
         issues.insert(0, 'Лист', sheet)

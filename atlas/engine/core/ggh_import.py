@@ -103,7 +103,7 @@ def normalize(raw: pd.DataFrame, header: int | None = None) -> tuple[pd.DataFram
         data[name] = data[name].map(lambda v: '' if pd.isna(v) else str(v).strip()) if name in data else ''
     data['horizon'] = data.horizon.map(lambda v: v[:1].upper() + v[1:].lower())    # «Задонско-Елецкий» и «Задонско-елецкий» — один горизонт
     data['well'] = data.well.map(lambda v: v[:-2] if re.fullmatch(r'\d+\.0', v) else v)
-    dates = pd.to_datetime(data['date'], errors='coerce', dayfirst=True) if 'date' in data else pd.Series(pd.NaT, index=data.index)
+    dates = pd.to_datetime(data['date'], errors='coerce', dayfirst=True, format='mixed') if 'date' in data else pd.Series(pd.NaT, index=data.index)
     data['date'] = dates
 
     empty = data.well.eq('') & data.date.isna() & data[[c for c in NUMERIC if c in data]].isna().all(axis=1)
@@ -144,7 +144,7 @@ def find_sheet(tables: dict[str, pd.DataFrame]) -> str | None:
     """Лист с шапкой ГГХ; при нескольких — с наибольшим числом строк (в книге отчёта это «Общий»)."""
     best, size = None, -1
     for name, raw in tables.items():
-        if raw is None or raw.empty or raw.shape[1] < 5:
+        if raw is None or raw.empty:
             continue
         if find_header(raw) is not None and len(raw) > size:
             best, size = name, len(raw)

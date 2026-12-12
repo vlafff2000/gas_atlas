@@ -147,3 +147,25 @@ def test_rows_skip_empty_parameters():
     frame = pd.DataFrame({'well': ['1'] * 2, 'date': pd.to_datetime(['2020-01-01', '2021-01-01']), 'hc': [1.0, 2.0], 'gas': [100.0, None]})
     rows = rows_for(frame)
     assert [r[0] for r in rows] == ['hc', 'gas'] and rows[1][3] == [100.0, None]
+
+
+def test_mixed_dates_and_small_sheet():
+    raw = pd.DataFrame([['№ скв', 'Дата отбора', 'СН4'],
+                        ['5', pd.Timestamp('2024-01-03'), 90],
+                        ['5', '04.02.2024', 91]])
+    assert ggh.find_sheet({'Общий': raw}) == 'Общий'
+    data, _ = ggh.normalize(raw)
+    assert data.date.dt.strftime('%Y-%m-%d').tolist() == ['2024-01-03', '2024-02-04']
+
+
+def test_import_explains_parser_failure(env, monkeypatch):
+    client, pid, _ = env
+    token = client.post('/api/import/files', params={'name': 'ГГХ.xlsx'}, content=open_book()).json()['token']
+    def broken(_):
+        raise RuntimeError('повреждена таблица')
+    monkeypatch.setattr(ggh, 'normalize', broken)
+    response = client.post(f'/api/projects/{pid}/import/ggh', json={'token': token})
+    assert response.status_code == 200
+    assert 'ГГХ.xlsx' in response.json()['error']
+    assert 'Общий' in response.json()['error']
+    assert 'повреждена таблица' in response.json()['error']
