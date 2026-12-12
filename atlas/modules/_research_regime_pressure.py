@@ -1,4 +1,4 @@
-"""Давления на интервале притока по рабочим ступеням и предшествующим остановкам."""
+"""Давления на интервале притока по рабочим ступеням и общей статике исследования."""
 from __future__ import annotations
 
 import numpy as np
@@ -8,9 +8,9 @@ from atlas.engine.modules import gdi as calculation
 from ..contract import Axis, Chart, Column, ParamError, Series, Table, plain
 from ..domain import DatasetKind as D
 from . import _research_signals as signals
-from ._research_diagnostics import BAR, MIN_DISTINCT, close_rate, mode_windows, select_numbers
+from ._research_diagnostics import BAR, MIN_DISTINCT, close_rate, select_numbers
 from ._research_pressure import profile
-from ._research_regimes import describe
+from ._research_regimes import describe, manual_windows
 
 
 def trace_choices(data, well):
@@ -77,6 +77,34 @@ def sample(trace, window, location, q, params, *, flowing):
     return float(info['tail_median']), tail.date.iloc[-1], part, gaps.loc[part.index]
 
 
+def reservoir_pressure(diagnosis, sources, flow_name, params):
+    if params['pressure_reservoir_source'] == 'report':
+        pressures = diagnosis.rows.p_res
+        pressures = pressures[np.isfinite(pressures) & pressures.gt(0)]
+        if pressures.empty:
+            raise ParamError('В отчёте или БД нет Рпл исследования. Выберите подтверждённую статику.')
+        if pressures.max() - pressures.min() > 1e-6:
+            raise ParamError('В БД указаны разные Рпл. Проверьте отчёт или выберите одну подтверждённую статику.')
+        return float(pressures.iloc[0]) * BAR, 'Отчёт / БД ГДИ', None, None
+    if not params['pressure_static_confirm']:
+        raise ParamError('Подтвердите остановку и восстановление давления для оценки Рпл.')
+    try:
+        # Используем тот же формат времени UTC, что и для рабочих интервалов.
+        interval, = manual_windows('Статика; ' + params['pressure_static_window'].strip())
+        window = interval[1:]
+    except ValueError as exc:
+        raise ParamError('Укажите один интервал статики: начало UTC; конец UTC.') from exc
+    start, end = window
+    if any(start < work_end and end > work_start for work_start, work_end in diagnosis.windows.values()):
+        raise ParamError('Интервал статики пересекается с рабочим режимом.')
+    name = params['pressure_static_record'] or flow_name
+    raw = sources.get(name)
+    if raw is None:
+        raise ParamError('Выберите запись статики для этой скважины.')
+    value, stamp, series, gaps = sample(read_trace(raw, params), window, str(raw.location.iloc[0]), 0, params, flowing=False)
+    return value, name, stamp, ('Давление в статике', series, gaps)
+
+
 def calculate(data, diagnosis, params):
     active = diagnosis.rows.loc[diagnosis.active]
     available = active.index[active.q.gt(0) & np.isfinite(active.q)]
@@ -84,23 +112,29 @@ def calculate(data, diagnosis, params):
            if params['diagnosis_modes'].strip() else set(available))
     if not ids:
         raise ParamError('Для пересчёта нужны режимы с известным положительным дебитом.')
-    rests = mode_windows(params['pressure_rests'], diagnosis.rows.index)
     sources = trace_choices(data, str(active.well.iloc[0]))
-    names = (params['pressure_flow_record'], params['pressure_static_record'] or params['pressure_flow_record'])
-    flow, rest = (sources.get(name) for name in names)
-    if flow is None or rest is None:
-        raise ParamError('Выберите рабочую запись и запись остановок для этой скважины.')
+    name = params['pressure_flow_record']
+    flow = sources.get(name)
+    if flow is None:
+        raise ParamError('Выберите рабочую запись для этой скважины.')
     flow_trace = read_trace(flow, params)
-    rest_trace = (flow_trace if flow is rest else read_trace(rest, params)) if params['pressure_static_confirm'] else None
-    flow_loc, rest_loc = str(flow.location.iloc[0]), str(rest.location.iloc[0])
+    flow_loc = str(flow.location.iloc[0])
     rows, values, segments = [], {}, []
+    reservoir_error = ''
+    try:
+        pr, source, rest_stamp, static_segment = reservoir_pressure(diagnosis, sources, name, params)
+        if static_segment is not None:
+            segments.append(static_segment)
+    except ParamError as exc:
+        pr, source, rest_stamp = None, '', None
+        reservoir_error = f'Рпл: {exc}'
     for mode in active.index.intersection(sorted(ids)):
         point = active.loc[mode]
-        work, pause = diagnosis.windows.get(mode), rests.get(mode)
+        work = diagnosis.windows.get(mode)
         audit = dict(mode=mode, q=point.q, res_report=plain(point.p_res * BAR), bh_report=plain(point.p_bh * BAR),
-                     p_res=None, p_bh=None, dp2=None, rest_stamp=None, work_stamp=None,
-                     static_source=names[1], flow_source=names[0])
-        messages = []
+                     p_res=pr, p_bh=None, dp2=None, rest_stamp=rest_stamp, work_stamp=None,
+                     static_source=source, flow_source=name)
+        messages = [reservoir_error] if reservoir_error else []
         if work is not None:
             try:
                 pb, stamp, series, gaps = sample(flow_trace, work, flow_loc, point.q, params, flowing=True)
@@ -110,26 +144,14 @@ def calculate(data, diagnosis, params):
                 messages.append(f'Рзаб: {exc}')
         else:
             messages.append('Рзаб: задайте рабочий интервал UTC.')
-        if rest_trace is None:
-            messages.append('Рпл: подтвердите остановки по журналу ГДИ.')
-        elif pause is None or work is None or pause[1] > work[0] or any(
-                other[0] < work[0] and other[1] > pause[0] for other in diagnosis.windows.values()):
-            messages.append('Рпл: укажите отдельную остановку непосредственно перед этой ступенью.')
-        else:
-            try:
-                pr, stamp, series, gaps = sample(rest_trace, pause, rest_loc, 0, params, flowing=False)
-                audit.update(p_res=pr, rest_stamp=stamp)
-                segments.append((f'Давление в остановке перед режимом {mode}', series, gaps))
-            except ParamError as exc:
-                messages.append(f'Рпл: {exc}')
-        pr, pb = audit['p_res'], audit['p_bh']
+        pb = audit['p_bh']
         if pr is not None and pb is not None:
             if pr > pb > 0:
                 dp2 = (pr - pb) * (pr + pb)
                 audit['dp2'] = dp2
                 values[mode] = (pr / BAR, pb / BAR, dp2 / BAR**2)
             else:
-                messages.append('Оценка Рпл должна быть выше Рзаб.')
+                messages.append('Рпл исследования должно быть выше Рзаб.')
         audit['status'] = ' '.join(messages) or 'Давления рассчитаны'
         rows.append(audit)
     corrected = active.loc[list(values)].copy()
@@ -139,6 +161,8 @@ def calculate(data, diagnosis, params):
 
 
 def fit(points, audit, threshold, *, approve=False):
+    if approve and audit.p_res.isna().all():
+        raise ParamError(audit.status.iloc[0])
     distinct = []
     for q in sorted(points.q):
         if not distinct or not close_rate(q, distinct[-1]):
@@ -161,21 +185,21 @@ def add_results(result, audit, segments, study_id):
 
     result.tables.append(Table('research-regime-pressures', 'Давления по режимам из исходных записей', audit, [
         Column('mode', 'Строка режима', kind='number'), Column('q', 'Q', 'тыс. м³/сут', 3, 'number'),
-        pressure('res_report', 'Рпл отчёта'), pressure('p_res', 'Оценка Рпл перед режимом'),
+        pressure('res_report', 'Рпл отчёта'), pressure('p_res', 'Рпл исследования'),
         pressure('bh_report', 'Рзаб отчёта'), pressure('p_bh', 'Рзаб в конце режима'),
         Column('dp2', 'Пересчитанное ΔP²', 'бар²', 3, 'number'),
         Column('rest_stamp', 'Последний замер остановки UTC', kind='date'),
         Column('work_stamp', 'Последний замер отбора UTC', kind='date'),
-        Column('static_source', 'Запись остановки'), Column('flow_source', 'Запись отбора'), Column('status', 'Проверка')],
-        note='Оценка Рпл — медиана конца подтверждённой остановки. При неполном восстановлении используйте отдельную интерпретацию КВД. '
+        Column('static_source', 'Источник Рпл'), Column('flow_source', 'Запись отбора'), Column('status', 'Проверка')],
+        note='Рпл общее для исследования. Источник — отчёт или конец выбранной подтверждённой статики. '
              'Рзаб — медиана конца рабочей ступени. При пересчёте потока дебит постоянен в пределах ступени.'))
     chart = Chart(f'research-pressure-{study_id}', 'Давление на глубине по ступеням ГДИ',
                   Axis('Время UTC', scale='time'), Axis('Давление, абс.', 'бар'))
     for label, segment, gaps in segments:
         chart.series.append(signals.pressure_series(label, segment, gaps))
-    for key, stamp, label, color in [('p_res', 'rest_stamp', 'Оценка Рпл перед режимом', '#9d4c07'),
+    for key, stamp, label, color in [('p_res', 'rest_stamp', 'Рпл по статике', '#9d4c07'),
                                      ('p_bh', 'work_stamp', 'Рзаб в конце режима', '#007d87')]:
-        values = audit.dropna(subset=[key, stamp])
+        values = audit.dropna(subset=[key, stamp]).drop_duplicates([key, stamp])
         if len(values):
             chart.series.append(Series(label, values[stamp].tolist(), values[key].tolist(), 'points', color=color))
     if chart.series:

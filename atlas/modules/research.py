@@ -238,14 +238,20 @@ class ResearchModule(Module):
                   unit='м', section='Скин', show_if={'view': 'buildup', 'use_horner': True, 'horner_method': 'constant', 'skin_enabled': True}),
             Param('pressure_flow_record', 'Запись в рабочих режимах', 'choice', '', dynamic=True, depends=('well', 'season', 'research'),
                   section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'}, empty='Выберите запись'),
-            Param('pressure_static_record', 'Запись в остановках', 'choice', '', dynamic=True, depends=('well', 'season', 'research'),
-                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'}, empty='Та же запись'),
-            Param('pressure_rests', 'Остановки перед режимами (UTC)', 'text', '', section='Давления по режимам',
-                  show_if={'view': 'gdi', 'variant': 'trace'},
-                  help='На строке: номер рабочего режима; начало остановки; конец остановки. Рабочие интервалы задаются в «Диагностика ГДИ».'),
-            Param('pressure_static_confirm', 'Подтверждены остановки и восстановление давления', 'boolean', False,
-                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace'},
-                  help='Сверьте закрытие и достаточное восстановление по журналу и кривой давления. Программа дополнительно проверит покрытие конца интервала и стабильность замеров.'),
+            Param('pressure_reservoir_source', 'Рпл для всего исследования', 'choice', 'report', section='Давления по режимам',
+                  show_if={'view': 'gdi', 'variant': 'trace'}, options=(
+                      Option('report', 'Из отчёта / БД ГДИ'), Option('static', 'По одному интервалу статики'))),
+            Param('pressure_static_record', 'Запись статики', 'choice', '', dynamic=True, depends=('well', 'season', 'research'),
+                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace', 'pressure_reservoir_source': 'static'},
+                  empty='Та же запись'),
+            # Старые параметры проекта могут содержать список пауз по режимам.
+            Param('pressure_rests', 'Прежние интервалы остановок', 'text', '', show_if={'view': []}),
+            Param('pressure_static_window', 'Интервал статики (UTC)', 'text', '', section='Давления по режимам',
+                  show_if={'view': 'gdi', 'variant': 'trace', 'pressure_reservoir_source': 'static'},
+                  help='Одна строка: начало остановки; конец остановки. Рабочие интервалы задаются в «Диагностика ГДИ».'),
+            Param('pressure_static_confirm', 'Подтверждены остановка и восстановление давления', 'boolean', False,
+                  section='Давления по режимам', show_if={'view': 'gdi', 'variant': 'trace', 'pressure_reservoir_source': 'static'},
+                  help='Сверьте закрытие и достаточное восстановление по журналу и кривой давления. Программа проверит конец интервала.'),
             Param('pressure_method', 'Метод', 'choice', 'static', section='Путь давления и параметры газа', show_if=({'view': 'pressure_trace'}, {'view': 'gdi', 'variant': 'trace'}), options=(
                   Option('static', 'Статическое затрубье'), Option('two_sections', 'Затрубье и поток от патрубка')),
                   help='Для рабочей записи НКТ всегда учитывается трение. Для затрубья выберите путь, соответствующий конструкции. Данные забойного прибора используются напрямую.'),
@@ -301,7 +307,7 @@ class ResearchModule(Module):
             Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
                   options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
                            Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'),
-                           Option('trace', 'Рпл и Рзаб по записям для каждого режима'))),
+                           Option('trace', 'Рзаб по записям, общее Рпл'))),
             Param('diagnosis_eval_q', 'Рабочие дебиты для сравнения', 'text', '', section='Режимы для ГДМ',
                   show_if={'view': 'gdi'}, unit='тыс. м³/сут',
                   help='Через пробел или точку с запятой. Пусто — минимум, медиана и максимум измеренных Q.'),
@@ -464,14 +470,19 @@ class ResearchModule(Module):
             result.tables.append(Table('research-accepted', 'Последний принятый вариант', pd.DataFrame([{
                 'variant': {'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
                             'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам',
-                            'trace': 'Рпл и Рзаб по записям для каждого режима'}.get(saved.get('variant'), ''),
+                            'trace': ('Рзаб по записям, общее Рпл' if accepted.get('pressure_reservoir_source')
+                                      else 'Ранее принятые Рпл по режимам')}.get(saved.get('variant'), ''),
                 'a': accepted['a'], 'b': accepted['b'], 'r2': accepted['r2'],
                 'revision': accepted['source_revision'], 'points': len(accepted['included_points']),
             }]), [Column('variant', 'Вариант'), Column('a', 'a', kind='number'), Column('b', 'b', kind='number'),
                   Column('r2', 'R²', kind='number'), Column('revision', 'Ревизия данных', kind='number'),
                   Column('points', 'Строк в выборке', kind='number')],
                 note='Снимок на момент принятия. Текущие коэффициенты и точки показаны в отдельных таблицах.'))
-            if accepted.get('gdm_modes'):
+            legacy_pressure = saved.get('variant') == 'trace' and not accepted.get('pressure_reservoir_source')
+            if legacy_pressure:
+                result.notes.append(Note('Ранее был принят пересчёт с отдельными Рпл по режимам. Выберите источник общего Рпл '
+                                         'и заново примите вариант для выгрузки в ГДМ.', level='warning'))
+            elif accepted.get('gdm_modes'):
                 result.tables.append(Table('research-gdm', 'Принятые режимы для ГДМ',
                                            pd.DataFrame(accepted['gdm_modes']).assign(date=lambda f: pd.to_datetime(f.date)), [
                     Column('well', 'well'), Column('date', 'date', kind='date'),
@@ -530,6 +541,7 @@ class ResearchModule(Module):
         accepted = {'a': a, 'b': b, 'r2': plain(fit['r2_' + suffix]), 'included_points': points['_point_id'].tolist(),
                     'gdm_modes': gdm_modes, 'source_revision': data.revision, 'method': 'Двучленное уравнение ΔP² = aQ + bQ²'}
         if from_traces:
+            accepted['pressure_reservoir_source'] = params['pressure_reservoir_source']
             accepted['pressure_estimates'] = json.loads(audit.to_json(orient='records', date_format='iso'))
         if not diagnostic and not from_traces and (diagnosis.unresolved or diagnosis.special or diagnosis.blocked.intersection(diagnosis.active)
                                or not diagnosis.comparable) and gdm_modes:
