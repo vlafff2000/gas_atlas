@@ -530,3 +530,22 @@ table.frozen tbody tr.is-synced td:first-child { background: var(--accent-soft);
 @font-face { font-family: 'Atlas Sans Narrow'; src: url('/fonts/AtlasSansNarrow-Bold.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
 @font-face { font-family: 'Atlas Sans Narrow'; src: url('/fonts/AtlasSansNarrow-Italic.ttf') format('truetype'); font-weight: 400; font-style: italic; font-display: swap; }
 @font-face { font-family: 'Atlas Sans Narrow'; src: url('/fonts/AtlasSansNarrow-BoldItalic.ttf') format('truetype'); font-weight: 700; font-style: italic; font-display: swap; }
+
+/* LAB · общая навигация рабочих мест исследований */
+.study-heading h1 { font-size: 24px; margin: 0; }
+.study-heading nav { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; border-bottom: 1px solid var(--line); }
+.study-heading a, .study-link { color: var(--muted); text-decoration: none; padding: 7px 12px; }
+.study-heading a:hover, .study-link:hover { background: var(--accent-soft); color: var(--ink); }
+.study-heading a[aria-current] { border-bottom: 3px solid var(--accent); color: var(--ink); font-weight: bold; }
+.study-link, .study-import summary, .study-hint summary { color: var(--accent-strong); cursor: pointer; font-weight: bold; }
+.study-hint { max-width: 62ch; color: var(--muted); }
+.study-import { padding: 8px 12px; border-radius: var(--radius); background: var(--surface); border: 1px solid var(--line); }
+.study-import[open] > summary { margin-bottom: 10px; }
+.construction-layout { display: flex; align-items: flex-start; gap: 20px; flex-wrap: wrap; }
+.construction-layout .well-schematic { flex: 1 1 380px; min-width: 0; }
+.construction-table { flex: 1 1 440px; overflow-x: auto; }
+.construction-table table { width: 100%; border-collapse: collapse; }
+.construction-table th, .construction-table td { border-bottom: 1px solid var(--line); padding: 6px; text-align: left; }
+.study-fold { background: transparent; padding: 2px 0; border: 0; text-align: left; font-size: 13px; color: var(--info-ink); }
+.study-fold[aria-expanded="false"] { grid-column: 1 / -1; }
+.param-fields[hidden] { display: none; }

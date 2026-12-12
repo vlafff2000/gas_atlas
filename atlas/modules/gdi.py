@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from typing import Any, Mapping
+from hashlib import sha256
+import json
 
 import numpy as np
 import pandas as pd
@@ -95,6 +97,13 @@ def study_label(date, method: str = '', study: str = '') -> str:
         if part:
             label += f', {part}'
     return label
+
+
+def study_key(key):
+    """Единый ключ карточки и перехода из сводной проверки, включая исследования одной даты."""
+    well, date, method, study = key
+    digest = sha256(json.dumps([str(v) for v in key], ensure_ascii=False).encode()).hexdigest()[:16]
+    return f'№ {well} · {study_label(date, method, study)} [{digest}]'
 
 
 def well_key(well) -> tuple:
@@ -262,6 +271,10 @@ class GdiModule(Module):
             Param('db_curves', 'Кривые по коэффициентам БД', 'boolean', default=True, section='Вид'),
             Param('crosshair', 'Перекрестная линейка', 'boolean', default=True, section='Вид'),
             Param('show_excluded', 'Показывать исключенные точки', 'boolean', default=True, section='Вид'),
+            Param('stability', 'Проверить устойчивость по ступеням', 'boolean', default=False, section='Проверка точек',
+                  help='Пересчитывает кривую без каждой группы близких расходов. В рейтинг входят только внутренние ступени.'),
+            Param('stability_pct', 'Допуск прогноза', 'number', default=10, minimum=1, maximum=50, unit='%',
+                  section='Проверка точек', show_if={'stability': True}),
             Param('outliers', 'Искать возможные выбросы', 'boolean', default=False, section='Проверка точек'),
             Param('outlier_threshold', 'Порог отклонения', 'number', default=15, minimum=5, maximum=100, step=5,
                   unit='%', section='Проверка точек',
@@ -314,6 +327,9 @@ class GdiModule(Module):
                                          f'{weak} из {len(table)}.', 'warning'))
             self.productivity(result, chosen, table, params)
             self.comparisons(result, chosen, int(params['last_n']), bool(params['seasons']))
+            if params.get('stability'):
+                from ._research_stability import screen
+                screen(result, chosen, params['stability_pct'])
             if params['outliers']:
                 self.outliers(result, suspicious)
         if not original.empty:

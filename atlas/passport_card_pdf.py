@@ -177,4 +177,18 @@ def draw_pages(card: dict[str, Any], project: str, pdf) -> None:
         pdf.savefig(fig)
     finally:
         plt.close(fig)
+    entries = card['schematic'].get('construction_rows', [])
+    for column, title in ((True, 'Колонны и НКТ'), (False, 'Остальные элементы конструкции')):
+        selected = [r for r in entries if r['column'] == column]
+        for start in range(0, len(selected), 28):
+            fig = plt.figure(figsize=(8.27, 11.69))
+            try:
+                fig.text(.06, .96, f"Скважина № {card['well']} · {title}", fontsize=13, weight='bold', color=INK)
+                rows = [[r['element'], *[_fmt(r[k], 1) for k in ('top', 'bottom', 'od', 'id')]]
+                        for r in selected[start:start + 28]]
+                _table(fig.add_axes([.06, .09, .88, .80]), ['Элемент', 'Начало, м', 'Подошва, м', 'D наруж., мм', 'D внутр., мм'],
+                       rows, [.40, .15, .15, .15, .15])
+                pdf.savefig(fig)
+            finally:
+                plt.close(fig)
     draw_charts_page(card, pdf)

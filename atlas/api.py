@@ -409,7 +409,15 @@ def create_app(projects: Projects | None = None) -> Starlette:
         target = body.get('target')
         if target == 'tables':
             (result, _), _, _ = compute(module, body.get('project'), body.get('params'))
-        if target == 'charts':      # все графики результата: ZIP из PNG или лист-плитка
+        if target == 'lab' and module.spec.id == 'production_lab':
+            from .production_report import report
+            (result, _), params, data = compute(module, body.get('project'), body.get('params'), True, styled=True)
+            if data.revision != body.get('revision'):
+                raise Failure(409, 'Данные проекта изменились. Обновите расчёт.')
+            if not result.tables:
+                raise Failure(400, 'Выберите скважины и периоды.')
+            content, name, mime = report(result, params, data.revision)
+        elif target == 'charts':      # все графики результата: ZIP из PNG или лист-плитка
             (result, _), _, _ = compute(module, body.get('project'), body.get('params'), True, styled=True)
             if not result.charts:
                 raise Failure(404, 'Графиков нет. Обновите расчет.')

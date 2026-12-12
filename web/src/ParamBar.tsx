@@ -1,3 +1,4 @@
+import { studyGroup } from './studySpaces'
 import { PeriodDate, isEndParam } from './PeriodDate'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { Icon } from './Icon'
@@ -109,6 +110,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
     onChange(latest.current)
   }
 
+  const [unfolded, setUnfolded] = useState<Record<string, boolean>>({})
   const sections = groupSections(spec.params.filter(p => !(p.chart_kind || p.kind === 'json' || !paramVisible(p, values))
     && !(p.requires_dataset && hasData[p.name] !== true)))
 
@@ -134,10 +136,15 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
         <fieldset className="param-section" aria-label="Фильтр скважин"><span className="param-title" aria-hidden="true">Выбор данных</span>
           <div className="param-fields">{filterField}</div></fieldset>
       )}
-      {sections.map(([title, params], at) => (
+      {sections.map(([title, params], at) => {
+        const folding = spec.group === studyGroup && !!title && at !== home && at !== 0
+        const expanded = !folding || !!unfolded[title]
+        return (
         <fieldset key={title || '-'} className="param-section" aria-label={title || undefined}>
-          <span className="param-title" aria-hidden="true">{title}</span>
-          <div className="param-fields">
+          {folding ? <button className="study-fold" type="button" aria-expanded={expanded}
+            onClick={() => setUnfolded(old => ({ ...old, [title]: !expanded }))}>
+            {expanded ? '▾' : '▸'} {title}</button> : <span className="param-title" aria-hidden="true">{title}</span>}
+          <div className="param-fields" hidden={!expanded}>
             {at === home && !before && filterField}
             {params.map(p => <Fragment key={p.name}>{at === home && p === before && filterField}{p.kind === 'map'
               ? <DynamicMap key={p.name} spec={spec} project={project} param={p} values={values} onChange={v => set(p.name, v)} />
@@ -152,7 +159,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
               : <Field key={p.name} param={p} project={project} value={values[p.name]} options={options[p.name]} onChange={v => set(p.name, v)} />}</Fragment>)}
           </div>
         </fieldset>
-      ))}
+      )})}
       {spec.id === 'injection-decline' && <TechEndDates project={project} spec={spec} values={values} onChange={v => set('manual', v)} onBalance={v => set('balance_dates', v)} />}
       {spec.id === 'injection-decline' && <BalancePanel values={values} onChange={v => set('balance', v)} />}
       {spec.id === 'balance-model' && <BalanceScenarios project={project} values={values} onChange={v => set('scenarios', v)} />}
@@ -277,7 +284,7 @@ function DynamicChoice({ spec, project, param: p, values, onChange, onOptions }:
       <span className="field-label">{p.label}<HelpMark param={p} /></span>
       <select value={value} disabled={options === undefined} onChange={e => onChange(e.target.value)}>
         {value && !list.includes(value) && <option value={value}>{value}</option>}
-        {list.map(o => <option key={o} value={o}>{o ? p.prefix + o : p.empty}</option>)}
+        {list.map(o => <option key={o} value={o}>{o ? p.prefix + (spec.id === 'research' && p.name === 'research' ? o.split(' [')[0] : o) : p.empty}</option>)}
       </select>
     </label>
   )

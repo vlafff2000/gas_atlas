@@ -183,6 +183,14 @@ def schematic(construction: pd.DataFrame, bottom_m: float | None, break_m: float
     """Схема в выбранном составе + вторая (``alt``) в другом: экран переключает «Подробная / Упрощённая» без нового запроса.
     ``detail`` — состав по умолчанию; в ``detail`` результата — какой показан сначала."""
     out = _schematic(construction, bottom_m, break_m, gis, bottom_date, detail)
+    rows = []
+    if construction is not None:
+        for _, row in construction.iterrows():
+            name = str(row.get('element') or '')
+            column = bool(re.search(r'направлен|кондуктор|колонн|\bнкт\b|\bэк\b|хвостовик', name, re.I))
+            rows.append({'element': name, 'top': _num(row.get('top_m')), 'bottom': _num(row.get('bottom_m')),
+                         'od': _num(row.get('diameter_mm')), 'id': _num(row.get('inner_diameter_mm')), 'column': column})
+    out['construction_rows'] = sorted(rows, key=lambda row: (not row['column'], row['top'] is None, row['top'] or 0))
     other = 'simple' if detail == 'full' else 'full'
     if out.get('items') and construction is not None and len(construction):
         alt = _schematic(construction, bottom_m, break_m, gis, bottom_date, other)
