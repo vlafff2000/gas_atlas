@@ -30,8 +30,8 @@ def test_kru_tile_three_states_derived_from_group():
 
 def test_krs_tile_marks_years_and_keeps_types():
     tile = pt.krs_tiles(works(), '31')
-    assert tile['columns'] == [str(y) for y in range(2019, 2024)]
-    assert tile['cells'] == [1, 0, 0, 0, 1] and tile['texts'][0] == 'фильтр' and tile['texts'][4] == 'колтюбинг' and tile['texts'][1] == ''
+    assert tile['columns'] == ['2019', '2023']
+    assert tile['cells'] == [1, 1] and tile['texts'] == ['фильтр', 'колтюбинг']
     assert pt.krs_tiles(works(), '99') is None
 
 
@@ -42,4 +42,23 @@ def test_blocks_use_common_heatmap():
     heat = {c.id: c for c in charts if c.heat is not None}
     assert set(heat) == {'passport-kru-tiles', 'passport-krs-tiles'}
     kru = heat['passport-kru-tiles'].heat
-    assert kru.values == [[None, 1.0, 0.0, 1.0]] and kru.texts[0][0] == 'нет ревизии'
+    assert kru.values == [[None, 1.0, 0.0, 1.0]] and kru.texts[0] == ['Нет сведений по ГСП', 'Найден песок', 'Песок не отмечен', 'Найден песок']
+
+
+def test_pdf_history_preserves_old_repairs_and_revision_across_pages():
+    from atlas.passport_card_pdf import draw_history_pages
+
+    pages = []
+
+    class PDF:
+        def savefig(self, fig):
+            pages.append([text.get_text() for text in fig.texts])
+
+    card = {'well': '31', 'krs': {'works': [
+        {'year': 1980 + i, 'type': f'Ремонт {i}', 'detail': f'Описание {i}'} for i in range(25)
+    ], 'note': '', 'priority': None}, 'tiles': {'kru': pt.kru_tiles(priority(), '31')}}
+    draw_history_pages(card, PDF())
+    assert len(pages) == 2
+    assert '1980   Ремонт 0' in pages[-1] and '2004   Ремонт 24' in pages[0]
+    assert '2022-2023   Нет сведений по ГСП' in pages[-1]
+    assert '2025-2026   Найден песок' in pages[-1]

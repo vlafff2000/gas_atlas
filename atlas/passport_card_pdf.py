@@ -7,6 +7,7 @@ from matplotlib import pyplot as plt
 from matplotlib.patches import Rectangle
 
 from .rich_text import mpl_text
+from .passport_tiles import KRU_STATUS
 
 INK, MUTED, LINE, PANEL = '#1f2937', '#6b7280', '#d1d5db', '#f3f4f6'
 
@@ -165,18 +166,10 @@ def draw_pages(card: dict[str, Any], project: str, pdf) -> None:
                 'да' if g['reliable'] else 'нет'] for g in card['gdi']][-12:]
         _table(fig.add_axes([.06, .17, .89, .16]), ['Дата', 'Метод', 'a', 'b', 'R²', 'Qmax', 'Qсв', 'Надёжно'], gdi,
                [.13, .29, .09, .11, .09, .09, .09, .11])
-        fig.text(.06, .155, 'Проведённые КРС', fontsize=10.5, weight='bold', color=INK, va='top')
-        krs = card['krs']
-        works = [[str(w['year'] or ''), w['type'], w['detail']] for w in krs['works']][-8:]
-        _table(fig.add_axes([.06, .045, .89, .10]), ['Год', 'Тип ремонта', 'Подробности'], works, [.1, .35, .55])
-        if krs['priority'] and krs['priority']['value'] is not None:
-            p = krs['priority']
-            fig.text(.95, .155, f"Приоритет КР (подсказка): {p['value']:g}" + (f" — {p['reason']}" if p['reason'] else ''), fontsize=7, color=MUTED, ha='right', va='top')
-        elif krs['note']:
-            fig.text(.95, .155, krs['note'], fontsize=7, color=MUTED, ha='right', va='top')
         pdf.savefig(fig)
     finally:
         plt.close(fig)
+    draw_history_pages(card, pdf)
     entries = card['schematic'].get('construction_rows', [])
     for column, title in ((True, 'Колонны и НКТ'), (False, 'Остальные элементы конструкции')):
         selected = [r for r in entries if r['column'] == column]
@@ -192,3 +185,41 @@ def draw_pages(card: dict[str, Any], project: str, pdf) -> None:
             finally:
                 plt.close(fig)
     draw_charts_page(card, pdf)
+
+
+def draw_history_pages(card: dict[str, Any], pdf) -> None:
+    """История скважины с переносом длинных описаний и продолжением на новой странице."""
+    from textwrap import wrap
+
+    krs = card['krs']
+    revision = (card.get('tiles') or {}).get('kru')
+    if not krs['works'] and not revision and not krs['note']:
+        return
+    lines = [('Проведённые КРС', True)]
+    for work in reversed(krs['works']):
+        lines.append((f"{work['year'] or 'Год не указан'}   {work['type'] or 'Тип ремонта не указан'}", True))
+        lines.append((work['detail'], False))
+    if krs['note']:
+        lines.append((krs['note'], False))
+    priority = krs.get('priority')
+    if priority and priority['value'] is not None:
+        lines.append((f"Приоритет КР (подсказка) · {priority['value']:g} {priority['reason']}", False))
+    lines.append(('Ревизия КРУ', True))
+    if revision:
+        lines.extend((f'{season}   {KRU_STATUS[state]}', False)
+                     for season, state in zip(revision['columns'], revision['cells']))
+        lines.append(('По данным книги КРС. Сведения о ревизии ГСП определяются по отметкам о песке в группе.', False))
+    else:
+        lines.append(('В загруженных данных нет сведений о ревизии КРУ для скважины.', False))
+
+    wrapped = [(part, bold) for value, bold in lines for part in wrap(value, width=88)]
+    for start in range(0, len(wrapped), 41):
+        fig = plt.figure(figsize=(8.27, 11.69))
+        try:
+            fig.text(.06, .95, f"Скважина № {card['well']} · История КРС и ревизии КРУ",
+                     fontsize=13, weight='bold', color=INK)
+            for i, (line, bold) in enumerate(wrapped[start:start + 41]):
+                fig.text(.06, .91 - .021 * i, line, fontsize=9, weight='bold' if bold else 'normal', color=INK)
+            pdf.savefig(fig)
+        finally:
+            plt.close(fig)

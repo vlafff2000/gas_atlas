@@ -202,6 +202,55 @@ function DepressionSettings({ card, project, revision, onProject }: { card: Card
     </div>)
 }
 
+function WellHistory({ card, project, seasons }: { card: Card; project: string; seasons: string[] }) {
+  const revision = card.charts.find(chart => chart.id === 'passport-kru-tiles')?.heat
+  const byYear = new Map<number | null, typeof card.krs.works>()
+  for (const work of [...card.krs.works].reverse()) {
+    const group = byYear.get(work.year) ?? []
+    group.push(work)
+    byYear.set(work.year, group)
+  }
+
+  return <section className="panel passport-history" aria-label="История КРС и ревизии КРУ">
+    <div>
+      <h2>Проведённые КРС</h2>
+      {card.krs.note && <p className="muted">{card.krs.note}</p>}
+      {byYear.size > 0 && <>
+        <dl className="passport-repairs">
+          {[...byYear].map(([year, works]) => <div key={year ?? 'unknown'}>
+            <dt>{year ?? 'Год не указан'}</dt>
+            <dd><ul>{works.map((work, i) => <li key={i}>
+              <strong>{work.type || 'Тип ремонта не указан'}</strong>
+              {work.detail && <div className="muted">{work.detail}</div>}
+            </li>)}</ul></dd>
+          </div>)}
+        </dl>
+        <button type="button" className="quiet" onClick={() =>
+          passportApi.exportFile(project, card.well, seasons, 'table', 'passport-krs', 'xlsx')}>КРС · Excel</button>
+      </>}
+      {card.krs.priority?.value != null && <p className="muted small">
+        Приоритет КР (подсказка) · {card.krs.priority.value}
+        {card.krs.priority.reason && ` · ${card.krs.priority.reason}`}
+      </p>}
+    </div>
+    <div>
+      <h2>Ревизия КРУ</h2>
+      {revision ? <>
+        <ul className="passport-revisions">
+          {revision.columns.map((season, i) => {
+            const value = revision.values[0][i]
+            return <li key={season} data-state={value ?? 'unknown'}>
+              <strong>{season}</strong>
+              <span>{revision.texts[0][i]}</span>
+            </li>
+          })}
+        </ul>
+        <p className="muted small">По данным книги КРС. Сведения о ревизии ГСП определяются по отметкам о песке в группе.</p>
+      </> : <p className="muted">В загруженных данных нет сведений о ревизии КРУ для скважины.</p>}
+    </div>
+  </section>
+}
+
 export function PassportDashboard({ card, project, seasons, revision, onProject, onOpenWell }: { card: Card; project: string; seasons: string[]; revision?: number; onProject?: (p: Project) => void; onOpenWell?: (well: string) => void }) {
   const none = (value: Card['kpi'][number]) => value.value === null && !value.text
   const num = (v: number, digits: number) => v.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })
@@ -214,6 +263,7 @@ export function PassportDashboard({ card, project, seasons, revision, onProject,
             <dd>{none(k) ? '—' : k.text ?? `${num(k.value!, k.digits ?? 1)}${k.unit ? ' ' + k.unit : ''}`}</dd>
           </div>))}
       </dl>
+      <WellHistory card={card} project={project} seasons={seasons} />
       <section className="panel schematic-panel">
         <h2>Забойная часть скважины № {card.well}</h2>
         <WellSchematic s={card.schematic} />
@@ -235,12 +285,12 @@ export function PassportDashboard({ card, project, seasons, revision, onProject,
         const wide = card.charts.filter(c => ['passport-daily', 'passport-elpro-p'].includes(c.id))
         return (
           <>
-            <div className="chart-grid">{card.charts.filter(c => !['passport-daily', 'passport-elpro-p'].includes(c.id)).map(draw)}</div>
+            <div className="chart-grid">{card.charts.filter(c => !['passport-daily', 'passport-elpro-p', 'passport-krs-tiles', 'passport-kru-tiles'].includes(c.id)).map(draw)}</div>
             {wide.length > 0 && <div className="chart-wide">{wide.map(draw)}</div>}
           </>
         )
       })()}
-      <TableDock tables={card.tables} scope="passport" render={t => (
+      <TableDock tables={card.tables.filter(t => t.id !== 'passport-krs')} scope="passport" render={t => (
         <TableView key={t.id} table={t} docked onDownload={format => passportApi.exportFile(project, card.well, seasons, 'table', t.id, format)} />)} />
       {onProject && <Operations card={card} project={project} revision={revision} onProject={onProject} />}
       {onProject && <Fund project={project} onOpenWell={onOpenWell} />}
@@ -251,10 +301,6 @@ export function PassportDashboard({ card, project, seasons, revision, onProject,
       {(card.elpro_help ?? []).length > 0 && card.tables.some(t => t.id === 'passport-elpro') && (
         <details className="note info"><summary>Как читать данные ЭЛПРО</summary>
           <ul>{[...(card.elpro_help ?? []), ...(card.elpro_p?.help ?? [])].map(t => <li key={t}>{t}</li>)}</ul></details>)}
-      {!card.tables.some(t => t.id === 'passport-krs') && card.krs.note && <div className="note info">{card.krs.note}</div>}
-      {card.krs.priority && card.krs.priority.value !== null && (
-        <div className="note info">Приоритет КР (подсказка, решает инженер): <b>{card.krs.priority.value}</b>
-          {card.krs.priority.reason ? ` — ${card.krs.priority.reason}` : ''}</div>)}
     </div>
   )
 }

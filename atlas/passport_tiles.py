@@ -12,6 +12,7 @@ from typing import Any
 import pandas as pd
 
 SEASON = re.compile(r'(\d{4})\s*[-–—]\s*(\d{4})')
+KRU_STATUS = {1: 'Найден песок', 0: 'Песок не отмечен', None: 'Нет сведений по ГСП'}
 
 
 def sand_seasons(text: Any) -> list[str]:
@@ -41,7 +42,7 @@ def kru_tiles(priority: pd.DataFrame | None, well: str) -> dict[str, Any] | None
     if not columns:
         return None
     group = str(mine.iloc[0].get('group') or '')
-    own = set(mine.iloc[0].seasons)
+    own = {season for seasons in mine.seasons for season in seasons}
     revised = {s for _, r in frame[frame['group'].astype(str).eq(group)].iterrows() for s in r.seasons} if group else set(own)
     cells = [1 if s in own else 0 if s in revised else None for s in columns]
     return {'columns': columns, 'cells': cells, 'group': group}
@@ -58,18 +59,16 @@ def short_type(name: str) -> str:
 
 
 def krs_tiles(works: pd.DataFrame | None, well: str) -> dict[str, Any] | None:
-    """Плитка КРС скважины по годам от первого до последнего ремонта в проекте: 1 — в год был ремонт (в подписи тип), 0 — нет."""
+    """Плитка КРС скважины по годам с работами выбранной скважины."""
     if works is None or works.empty:
         return None
     d = works.dropna(subset=['year']).assign(well=works['well'].astype(str))
     mine = d[d.well.eq(str(well))]
     if mine.empty:
         return None
-    first, last = int(mine.year.min()), int(mine.year.max())
-    columns = list(range(first, last + 1))
-    texts = []
-    for y in columns:
-        types = [short_type(str(t)) for t in mine[mine.year.astype(int).eq(y)].work_type if str(t) not in ('', 'nan', 'None')]
-        texts.append(', '.join(dict.fromkeys(types)) or ('КР' if (mine.year.astype(int) == y).any() else ''))
-    cells = [1 if (mine.year.astype(int) == y).any() else 0 for y in columns]
-    return {'columns': [str(y) for y in columns], 'cells': cells, 'texts': texts}
+    columns, texts = [], []
+    for year, repairs in mine.groupby(mine.year.astype(int), sort=True):
+        columns.append(str(year))
+        types = [short_type(str(t)) for t in repairs.work_type.dropna() if str(t).strip()]
+        texts.append(', '.join(dict.fromkeys(types)) or 'КР')
+    return {'columns': columns, 'cells': [1] * len(columns), 'texts': texts}

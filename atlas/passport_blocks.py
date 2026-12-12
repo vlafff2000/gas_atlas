@@ -150,8 +150,9 @@ def tile_charts(tiles: dict[str, Any] | None) -> list[Chart]:
     """Плитки КРУ и КРС по годам: закрашены годы с песком в ревизии КРУ и годы ремонтов."""
     tiles = tiles or {}
     kru, krs = tiles.get('kru'), tiles.get('krs')
-    out = [_tile('passport-kru-tiles', 'Ревизия КРУ', kru, ['песок' if v else '' if v == 0 else 'нет ревизии' for v in kru['cells']] if kru else [],
-                 'redgreen', 'нет ревизии', 'песок'),
+    from .passport_tiles import KRU_STATUS
+    out = [_tile('passport-kru-tiles', 'Ревизия КРУ', kru, [KRU_STATUS[v] for v in kru['cells']] if kru else [],
+                 'redgreen', KRU_STATUS[None], 'песок'),
            _tile('passport-krs-tiles', 'КРС', krs, krs['texts'] if krs else [], 'orange', 'нет данных', 'ремонт')]
     return [c for c in out if c]
 
