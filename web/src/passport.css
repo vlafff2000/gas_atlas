@@ -24,3 +24,18 @@ svg.zoomable { cursor: grab; touch-action: none; user-select: none; }
 svg.zoomable:active { cursor: grabbing; }
 .gis-date-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
 .gis-date-switch button { min-width: 32px; }
+
+.passport-history { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+.passport-history h2 { margin: 0 0 10px; }
+.passport-repairs { margin: 0 0 10px; }
+.passport-repairs > div { display: grid; grid-template-columns: 90px minmax(0, 1fr); padding: 8px 0; border-top: 1px solid var(--line); }
+.passport-repairs dt { font-weight: bold; }
+.passport-repairs dd { margin: 0; }
+.passport-repairs ul, .passport-revisions { margin: 0; padding: 0; list-style: none; }
+.passport-repairs li + li { margin-top: 6px; }
+.passport-revisions { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 6px; }
+.passport-revisions li { padding: 6px 9px; border: 1px solid var(--line); border-radius: var(--radius); }
+.passport-revisions li[data-state="1"] { background: var(--warn-soft); color: var(--warn); }
+.passport-revisions li[data-state="0"] { background: var(--accent-soft); }
+.passport-revisions span { display: block; font-size: .85em; }
+@media (max-width: 860px) { .passport-history { grid-template-columns: 1fr; } }
