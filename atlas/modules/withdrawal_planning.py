@@ -53,7 +53,7 @@ def capacities(data, inputs, intervals, pressure, fallback, extrapolate):
             source_pressure = 'По месяцу' if month in pressure else 'Плановое' if fallback else 'Из ГДИ'
             p = pressure.get(month) or fallback or (study.p_res if study is not None and pd.notna(study.p_res) else None)
             observed = study.q_observed if study is not None and pd.notna(study.q_observed) and study.q_observed > 0 else None
-            gdi_limit, maximum, bhp = None, 0., 0.
+            gdi_limit, maximum = None, 0.
             if project_limit == 0:
                 reason = 'Проектный лимит 0'
             elif group == 'Без группы':
@@ -62,8 +62,11 @@ def capacities(data, inputs, intervals, pressure, fallback, extrapolate):
                 reason = 'Нет надёжного ГДИ'
             elif dp is None:
                 reason = 'Нет предела депрессии'
+            elif p is None and observed is not None:
+                maximum = min(project_limit, observed)
+                reason = 'Ориентир по измеренному Q. Предел депрессии проверит ГДМ'
             elif p is None or not math.isfinite(p) or p <= dp:
-                reason = 'Проверьте Рпл и предел депрессии'
+                reason = 'Нет пригодного Рпл и измеренного Q для оценки по ГДИ' if p is None else 'Проверьте Рпл и предел депрессии'
             else:
                 gdi_limit = limit_flow.q_at_limit(p, study.a, study.b, dp)
                 if gdi_limit is None or not math.isfinite(gdi_limit) or gdi_limit <= 0:
@@ -72,7 +75,6 @@ def capacities(data, inputs, intervals, pressure, fallback, extrapolate):
                     reason = 'В ГДИ нет измеренного диапазона расхода'
                 else:
                     maximum = min(project_limit, gdi_limit, observed if not extrapolate else math.inf)
-                    bhp = p - dp
                     reason = 'Проектный лимит' if maximum == project_limit else 'Предел депрессии'
                     if observed is not None and not extrapolate and maximum == observed:
                         reason = 'Максимальный расход ГДИ'
@@ -82,7 +84,7 @@ def capacities(data, inputs, intervals, pressure, fallback, extrapolate):
                              days=(end - start).days + 1, project=project_limit, dp=dp,
                              pressure=p, pressure_source=source_pressure if p else '', observed=observed,
                              date=study.date if study is not None else pd.NaT, limit_source=source,
-                             gdi=gdi_limit, maximum=maximum, bhp=bhp, status=reason))
+                             gdi=gdi_limit, maximum=maximum, status=reason))
     frame = pd.DataFrame(rows)
     return frame.assign(capacity=frame.maximum * frame.days / 1000)
 
@@ -118,9 +120,14 @@ class WithdrawalPlanning(Module):
                   help='На активном листе XLSX нужны «Скважина» и «Q проектный, тыс. м³/сут». Дополнительно «Имя в модели».'),
             Param('start', 'Начало отбора', 'date', default=None, section='Сезон'),
             Param('end', 'Конец отбора включительно', 'date', default=None, section='Сезон'),
-            Param('pressure', 'Плановое Рпл', 'number', default=0, minimum=0, maximum=2000, unit=PRESSURE, section='Расходы по ГДИ',
+            Param('pressure_scenario', 'Уточнить предварительную оценку по заданному Рпл', 'boolean',
+                  default=False, section='Расходы по ГДИ',
+                  help='По умолчанию для предварительной оценки берётся Рпл из ГДИ. Прогноз Рпл рассчитывает ГДМ.'),
+            Param('pressure', 'Рпл для предварительной оценки', 'number', default=0, minimum=0, maximum=2000, unit=PRESSURE, section='Расходы по ГДИ',
+                  show_if={'pressure_scenario': True},
                   help='Абсолютное давление. При 0 берётся Рпл из последнего надёжного ГДИ скважины.'),
             Param('pressure_months', 'Рпл по месяцам', 'text', default='', section='Расходы по ГДИ',
+                  show_if={'pressure_scenario': True},
                   help='На отдельных строках ГГГГ-ММ=Рпл, например 2027-01=80. Это значение имеет приоритет.'),
             Param('extrapolate', 'Разрешить экстраполяцию за диапазон ГДИ', 'boolean', default=False, section='Расходы по ГДИ'),
             Param('season_volume', 'Цель на сезон', 'number', default=0, minimum=0, unit=VOLUME, section='Цели',
@@ -147,8 +154,9 @@ class WithdrawalPlanning(Module):
             inputs = [row for row in inputs if row[0] in data.wells]
         if not inputs:
             return Result(notes=[Note('В книге нет скважин, соответствующих фильтру.')])
-        pressure = planner.monthly_pressures(params['pressure_months'], months)
-        wells = capacities(data, inputs, intervals, pressure, params['pressure'], params['extrapolate'])
+        pressure = planner.monthly_pressures(params['pressure_months'], months) if params['pressure_scenario'] else {}
+        fallback = params['pressure'] if params['pressure_scenario'] else 0
+        wells = capacities(data, inputs, intervals, pressure, fallback, params['extrapolate'])
         from atlas.engine.core.loader import normalize_groups
         wells['group'] = normalize_groups(wells.group)
         capacity = wells.pivot_table(index='group', columns='month', values='capacity', aggfunc='sum')[months]
@@ -158,8 +166,8 @@ class WithdrawalPlanning(Module):
                                     'Доступный объём предполагает работу всех подходящих скважин без простоев.')])
         if params['use_tech'] and tech.isna().all().all():
             result.notes.append(Note('На даты и группы сезона в проекте нет техкарты отбора. Использованы пределы фонда.', 'warning'))
-        if any(month not in pressure for month in months) and not params['pressure']:
-            result.notes.append(Note('Без планового Рпл используется давление из ГДИ. Для оценки сезонного падения задайте Рпл по месяцам.', 'warning'))
+        result.notes.append(Note('Это предварительный план по данным ГДИ и проектным лимитам. '
+                                 'При прогоне ГДМ рассчитывает пластовое давление и может снизить отбор по ограничению депрессии WELDRAW.'))
         group_month = pd.DataFrame({
             'group': np.repeat(capacity.index, len(months)), 'month': months * len(capacity),
             'capacity': capacity.to_numpy().ravel(), 'tech': tech.to_numpy().ravel(),
