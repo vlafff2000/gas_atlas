@@ -181,32 +181,70 @@ def allocate(capacity, tech, params):
     return np.clip(deviation.x[:size], 0, upper).reshape(shape)
 
 
-def schedule(frame, end):
-    """METRIC, отбор по перечисленным скважинам, конец сезона включительно."""
+def model_group_names(groups, active_groups, text):
+    """Имена уже существующих групп модели, без изменения GRUPTREE."""
+    configured = {}
+    known = list(groups)
+    for source, target in assignments(text):
+        group = normalize_groups(pd.Series([source])).iloc[0]
+        if group not in known or group in configured:
+            raise ParamError(f'Проверьте название группы «{source}» в сопоставлении с моделью.')
+        configured[group] = target
+    names = {group: configured.get(group, group) for group in active_groups}
+    for group, name in names.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.-][A-Za-z0-9_. -]*", name):
+            raise ParamError(f'Укажите имя группы «{group}» в модели, например «{group}=GSP_9».')
+    if len({v.upper() for v in names.values()}) != len(names):
+        raise ParamError('Несколько групп Атласа сопоставлены с одной группой модели.')
+    return names
+
+
+def schedule(frame, end, kind='withdrawal', group_mapping=''):
+    """Цели групп, индивидуальные ограничения и закрытие скважин после сезона."""
     from datetime import timedelta
 
     def dates(day):
         return f'DATES\n {day.day} {MONTH_NAMES[day.month - 1]} {day.year} /\n/'
 
-    lines = ['-- Gas Atlas: withdrawal forecast, METRIC (Sm3/day, bar)',
-             '-- WELDRAW uses the pressure calculated by the simulator.',
-             '-- Drawdown limits remain active until changed in the schedule.']
+    def deck_rate(rate):
+        return math.floor(rate * 1000 * 1e6) / 1e6
+
+    injection = kind == 'injection'
+    group_keyword, group_control = ('GCONINJE', 'GAS RATE') if injection else ('GCONPROD', 'GRAT 2*')
+    well_keyword = 'WCONINJE' if injection else 'WCONPROD'
+    planned = frame.groupby(['start', 'group'], sort=True).rate.sum()
+    active_groups = list(planned[planned.gt(VOLUME_TOL)].index.get_level_values('group').unique())
+    group_names = model_group_names(frame.group.unique(), active_groups, group_mapping)
+    active = sorted(set(frame.loc[frame.rate.gt(VOLUME_TOL), 'model']))
+    lines = ['-- Gas Atlas: group forecast, METRIC (Sm3/day, bar)',
+             '-- Use existing WELSPECS and GRUPTREE group membership.']
+    if not injection:
+        lines.append('-- WELDRAW drawdown limits remain active until changed.')
     written_limits = {}
-    for day, rows in frame.groupby('start', sort=True):
-        lines.extend([dates(day), 'WCONPROD'])
+    for step, (day, rows) in enumerate(frame.groupby('start', sort=True)):
+        lines.append(dates(day))
+        if step == 0:
+            lines.extend(['WGRUPCON', *(f" '{name}' YES /" for name in active), '/'])
+        lines.append(well_keyword)
         drawdown = []
         for row in rows.itertuples():
+            field = 'GAS ' if injection else ''
+            rate_field = '' if injection else '2* '
             if row.rate > VOLUME_TOL:
-                rate = math.floor(row.rate * 1000 * 1e6) / 1e6
-                lines.append(f" '{row.model}' OPEN GRAT 2* {rate:.6f} /")
-                if written_limits.get(row.model) != row.dp:
+                lines.append(f" '{row.model}' {field}OPEN GRUP {rate_field}{deck_rate(row.maximum):.6f} /")
+                if not injection and written_limits.get(row.model) != row.dp:
                     drawdown.append(f" '{row.model}' {row.dp * 0.980665:.6f} GAS /")
                     written_limits[row.model] = row.dp
             else:
-                lines.append(f" '{row.model}' SHUT GRAT 2* 0 /")
+                lines.append(f" '{row.model}' {field}SHUT GRUP {rate_field}0 /")
+        lines.extend(['/', group_keyword])
+        for group in active_groups:
+            lines.append(f" '{group_names[group]}' {group_control} {deck_rate(planned.get((day, group), 0)):.6f} /")
         lines.append('/')
         if drawdown:
             lines.extend(['WELDRAW', *drawdown, '/'])
-    lines.extend([dates(end + timedelta(days=1)), 'WELOPEN'])
+    lines.extend([dates(end + timedelta(days=1)), group_keyword])
+    lines.extend(f" '{group_names[group]}' {group_control} 0 /" for group in active_groups)
+    lines.extend(['/', 'WELOPEN'])
     lines.extend(f" '{name}' SHUT /" for name in sorted(set(frame.model)))
     return ('\n'.join([*lines, '/', ''])).encode('ascii')
