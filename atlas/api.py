@@ -423,8 +423,10 @@ def create_app(projects: Projects | None = None) -> Starlette:
                 raise Failure(409, 'Данные проекта изменились. Обновите расчёт.')
             wells = next((t.frame for t in result.tables if t.id == 'withdrawal-wells' and 'rate' in t.frame), None)
             if wells is None:
-                raise Failure(400, 'Для INCLUDE нужен выполнимый график с ненулевым отбором.')
-            content, name, mime = schedule(wells, date.fromisoformat(params['end'])), 'withdrawal_schedule.inc', 'text/plain'
+                raise Failure(400, 'Для INCLUDE нужен выполнимый график с ненулевым объёмом.')
+            kind = params['kind']
+            content = schedule(wells, date.fromisoformat(params['end']), kind, params['model_groups'])
+            name, mime = f'{kind}_schedule.inc', 'text/plain'
         elif target == 'lab' and module.spec.id == 'production_lab':
             from .production_report import report
             (result, _), params, data = compute(module, body.get('project'), body.get('params'), True, styled=True)

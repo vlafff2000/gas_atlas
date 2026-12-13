@@ -54,7 +54,7 @@ def test_plan_api_and_tnavigator_export(tmp_path):
         book.save(path)
         root = '/api/modules/withdrawal-planning'
         params = dict(workbook=str(path), start='2027-01-21', end='2027-02-05', season_volume=1,
-                      group_targets='ГСП 9=40%', monthly_targets='2027-01=0,6')
+                      group_targets='ГСП 9=40%', monthly_targets='2027-01=0,6', model_groups='ГСП 4=G4\nГСП 9=G9')
         body = dict(project=pid, params=params)
         response = client.post(root + '/run', json=body)
         assert response.is_success, response.text
@@ -72,15 +72,35 @@ def test_plan_api_and_tnavigator_export(tmp_path):
         include = client.post(root + '/export', json=request)
         assert include.is_success, include.text
         assert '21 JAN 2027 /' in include.text and '6 FEB 2027 /' in include.text
-        assert "'W31' OPEN GRAT 2*" in include.text and "'W33' SHUT GRAT 2* 0" in include.text
+        assert "'W31' OPEN GRUP 2* 60000.000000 /" in include.text
+        assert "'W33' SHUT GRUP 2* 0" in include.text
+        assert "GCONPROD\n 'G4' GRAT 2*" in include.text
+        assert "'G4' GRAT 2* 0 /" in include.text and "'G9' GRAT 2* 0 /" in include.text
+        targets = tables['withdrawal-group-month']
+        assert targets['daily_target'] == pytest.approx([v * 1000 / (11 if month.endswith('01') else 5)
+                                                       for v, month in zip(targets['volume'], targets['month'])])
+        assert "'W31' YES /" in include.text
+        for group, model in [('ГСП 4', 'G4'), ('ГСП 9', 'G9')]:
+            values = [float(line.split()[3]) / 1000 for line in include.text.splitlines()
+                      if line.strip().startswith(f"'{model}' GRAT 2* ")]
+            expected = [rate for name, rate in zip(targets['group'], targets['daily_target']) if name == group]
+            assert values == pytest.approx([*expected, 0])
         assert "'W32' SHUT /" in include.text
         assert include.text.splitlines().count('WELDRAW') == 1
         assert "'W31' 2.745862 GAS /" in include.text
         assert "'W32' 4.020726 GAS /" in include.text
         for line in include.text.splitlines():
-            if ' OPEN GRAT ' in line:
+            if ' OPEN GRUP ' in line:
                 assert len(line.split()) == 6  # нет численного BHP после Q
         invalid = client.post(root + '/export', json={**request, 'params': {**params, 'season_volume': 10}})
         assert invalid.status_code == 400
+        missing_mapping = client.post(root + '/export', json={**request, 'params': {**params, 'model_groups': ''}})
+        assert missing_mapping.status_code == 400
+        assert 'Укажите имя группы' in missing_mapping.json()['error']
+        injection = client.post(root + '/export', json={**request, 'params': {**params, 'kind': 'injection'}})
+        assert injection.is_success, injection.text
+        assert "GCONINJE\n 'G4' GAS RATE " in injection.text
+        assert "'W33' GAS OPEN GRUP 99000.000000 /" in injection.text
+        assert 'WELDRAW' not in injection.text and 'GCONPROD' not in injection.text
         template = client.post(root + '/export', json=dict(project=pid, target='schedule-template'))
         assert pd.read_excel(BytesIO(template.content)).columns.tolist() == [WELL_HEADER, RATE_HEADER, MODEL_HEADER]
