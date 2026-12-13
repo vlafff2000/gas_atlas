@@ -669,6 +669,17 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         {research && <button type="button" className="quiet" onClick={() => openSecondWindow(spec.id)}>В отдельное окно</button>}
         <UndoButtons undo={pageUndo} />
         {result && spec.save_label && (!research || (params.view === 'gdi' && status.kind === 'done' && result.charts.length > 0)) && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
+        {spec.id === 'withdrawal-planning' && <>
+          <button type="button" className="quiet" onClick={() =>
+            api.withdrawalFile('schedule-template', project.id, params).catch(e => setToast({text: e.message, undo: false}))}>
+            Шаблон проектных расходов
+          </button>
+          {status.kind === 'done' && result?.tables.some(t => t.id === 'withdrawal-wells' && t.columns.some(c => c.key === 'rate')) &&
+            <button type="button" className="primary" title="SCHEDULE · METRIC. Конец сезона включительно"
+              onClick={() => api.withdrawalFile('schedule', project.id, params, result.revision).catch(e => setToast({text: e.message, undo: false}))}>
+              Скачать INCLUDE
+            </button>}
+        </>}
         {spec.id === 'production_lab' && result && status.kind === 'done' && result.tables.length > 0 && (
           <button type="button" className="primary" title="Сводка, тепловая карта, редактируемые графики и все таблицы в одной книге"
             onClick={() => api.exportLab(project.id, params, result.revision).catch(e => setToast({ text: (e as Error).message, undo: false }))}>

@@ -122,7 +122,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
         params = module.spec.coerce(raw_params)
         data = projects.select(pid, module.spec.needs, module.spec.optional, flt)
         key = (module.spec.id, pid, data.revision, json.dumps([params, flt], sort_keys=True, ensure_ascii=False, default=str), full)
-        if module.spec.id in ('balance-model', 'balance-comparison'):
+        if module.spec.id in ('balance-model', 'balance-comparison', 'withdrawal-planning'):
             try:
                 st = Path(params.get('workbook') or '').stat()
                 key += (st.st_mtime_ns, st.st_size)
@@ -409,7 +409,23 @@ def create_app(projects: Projects | None = None) -> Starlette:
         target = body.get('target')
         if target == 'tables':
             (result, _), _, _ = compute(module, body.get('project'), body.get('params'))
-        if target == 'lab' and module.spec.id == 'production_lab':
+        if module.spec.id == 'withdrawal-planning' and target == 'schedule-template':
+            import pandas as pd
+            from .contract import Table
+            from .withdrawal_plan import WELL_HEADER, RATE_HEADER, MODEL_HEADER
+            frame = pd.DataFrame([['31', 150, 'W31']], columns=[WELL_HEADER, RATE_HEADER, MODEL_HEADER])
+            content, name, mime = render.tables_file([Table('limits', 'Проектные расходы', frame)], 'Проектные расходы скважин')
+        elif module.spec.id == 'withdrawal-planning' and target == 'schedule':
+            from datetime import date
+            from .withdrawal_plan import schedule
+            (result, _), params, data = compute(module, body.get('project'), body.get('params'))
+            if data.revision != body.get('revision'):
+                raise Failure(409, 'Данные проекта изменились. Обновите расчёт.')
+            wells = next((t.frame for t in result.tables if t.id == 'withdrawal-wells' and 'rate' in t.frame), None)
+            if wells is None:
+                raise Failure(400, 'Для INCLUDE нужен выполнимый график с ненулевым отбором.')
+            content, name, mime = schedule(wells, date.fromisoformat(params['end'])), 'withdrawal_schedule.inc', 'text/plain'
+        elif target == 'lab' and module.spec.id == 'production_lab':
             from .production_report import report
             (result, _), params, data = compute(module, body.get('project'), body.get('params'), True, styled=True)
             if data.revision != body.get('revision'):
