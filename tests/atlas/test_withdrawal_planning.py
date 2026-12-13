@@ -28,7 +28,7 @@ def test_plan_api_and_tnavigator_export(tmp_path):
     for well in ('31', '32'):
         for q in (10., 50., 100.):
             rows.append(dict(well=well, date=pd.Timestamp('2025-03-01'), method='Установившиеся отборы', study='1',
-                             q=q, dp2=2 * q + 0.01 * q**2, p_res=80., p_bh=(80**2 - 2*q - .01*q*q)**.5))
+                             q=q, dp2=2 * q + 0.01 * q**2, p_res=80. if well == '31' else None, p_bh=(80**2 - 2*q - .01*q*q)**.5))
     projects.store.commit(pid, {
         'gdi': pd.DataFrame(rows),
         'construction': pd.DataFrame([
@@ -54,7 +54,7 @@ def test_plan_api_and_tnavigator_export(tmp_path):
         book.save(path)
         root = '/api/modules/withdrawal-planning'
         params = dict(workbook=str(path), start='2027-01-21', end='2027-02-05', season_volume=1,
-                      group_targets='ГСП 9=40%', monthly_targets='2027-01=0,6', pressure=80)
+                      group_targets='ГСП 9=40%', monthly_targets='2027-01=0,6')
         body = dict(project=pid, params=params)
         response = client.post(root + '/run', json=body)
         assert response.is_success, response.text
@@ -65,6 +65,8 @@ def test_plan_api_and_tnavigator_export(tmp_path):
         assert tables['withdrawal-groups']['volume'] == pytest.approx([.6, .4])
         limits = tables['withdrawal-wells']
         assert limits['maximum'] == [60, 60, 90, 90, 0, 0]
+        assert limits['pressure_source'][:4] == ['Из ГДИ', 'Из ГДИ', '', '']
+        assert 'Предел депрессии проверит ГДМ' in limits['status'][2]
         assert limits['dp'][:4] == [2.8, 2.8, 4.1, 4.1]
         request = dict(body, target='schedule', revision=result['revision'])
         include = client.post(root + '/export', json=request)
@@ -72,6 +74,12 @@ def test_plan_api_and_tnavigator_export(tmp_path):
         assert '21 JAN 2027 /' in include.text and '6 FEB 2027 /' in include.text
         assert "'W31' OPEN GRAT 2*" in include.text and "'W33' SHUT GRAT 2* 0" in include.text
         assert "'W32' SHUT /" in include.text
+        assert include.text.splitlines().count('WELDRAW') == 1
+        assert "'W31' 2.745862 GAS /" in include.text
+        assert "'W32' 4.020726 GAS /" in include.text
+        for line in include.text.splitlines():
+            if ' OPEN GRAT ' in line:
+                assert len(line.split()) == 6  # нет численного BHP после Q
         invalid = client.post(root + '/export', json={**request, 'params': {**params, 'season_volume': 10}})
         assert invalid.status_code == 400
         template = client.post(root + '/export', json=dict(project=pid, target='schedule-template'))

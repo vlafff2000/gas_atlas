@@ -188,16 +188,25 @@ def schedule(frame, end):
     def dates(day):
         return f'DATES\n {day.day} {MONTH_NAMES[day.month - 1]} {day.year} /\n/'
 
-    lines = ['-- Gas Atlas: withdrawal forecast, METRIC (Sm3/day, bara)']
+    lines = ['-- Gas Atlas: withdrawal forecast, METRIC (Sm3/day, bar)',
+             '-- WELDRAW uses the pressure calculated by the simulator.',
+             '-- Drawdown limits remain active until changed in the schedule.']
+    written_limits = {}
     for day, rows in frame.groupby('start', sort=True):
         lines.extend([dates(day), 'WCONPROD'])
+        drawdown = []
         for row in rows.itertuples():
             if row.rate > VOLUME_TOL:
                 rate = math.floor(row.rate * 1000 * 1e6) / 1e6
-                lines.append(f" '{row.model}' OPEN GRAT 2* {rate:.6f} 2* {row.bhp * 0.980665:.6f} /")
+                lines.append(f" '{row.model}' OPEN GRAT 2* {rate:.6f} /")
+                if written_limits.get(row.model) != row.dp:
+                    drawdown.append(f" '{row.model}' {row.dp * 0.980665:.6f} GAS /")
+                    written_limits[row.model] = row.dp
             else:
                 lines.append(f" '{row.model}' SHUT GRAT 2* 0 /")
         lines.append('/')
+        if drawdown:
+            lines.extend(['WELDRAW', *drawdown, '/'])
     lines.extend([dates(end + timedelta(days=1)), 'WELOPEN'])
     lines.extend(f" '{name}' SHUT /" for name in sorted(set(frame.model)))
     return ('\n'.join([*lines, '/', ''])).encode('ascii')
