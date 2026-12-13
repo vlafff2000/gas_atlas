@@ -18,3 +18,18 @@
 .help-table.example th { background: var(--accent-soft, var(--surface)); }
 .help-table.example td:first-child, .help-table.example th:first-child { white-space: nowrap; }
 .help-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+
+.help-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.help-controls .field:first-child { flex: 1 1 260px; }
+.help-controls input, .help-controls select { width: 100%; }
+.help-manual-select { max-width: 430px; margin-block: 12px; }
+.help-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.help-program h2 { font-size: 19px; margin: 20px 0 8px; }
+.help-entry { margin-bottom: 6px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.help-entry summary { cursor: pointer; padding: 9px 12px; }
+.help-entry summary span { display: inline-block; color: var(--muted); font-size: .9em; margin-left: 12px; }
+.help-entry-body { padding: 4px 14px 14px; overflow-wrap: anywhere; }
+.help-entry-body dl { display: grid; grid-template-columns: auto 1fr; gap: 8px; margin: 6px 0; }
+.help-entry-body dt { font-weight: bold; }
+.help-entry-body dd { margin: 0; }
+.help-entry-body li { margin: 4px 0; }
