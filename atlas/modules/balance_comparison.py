@@ -11,6 +11,22 @@ from .balance_model import BalanceModelModule, PROD, PLAN, GAS
 from .plan_fact import compare, summed
 
 
+def plan_rate_steps(volume, rate, dates):
+    """Расход за сутки действует от накопления предыдущих суток до текущего."""
+    x = [0.0]
+    y = [rate.iloc[0]]
+    labels = [dates[0]]
+    for end, daily_rate, date in zip(volume, rate, dates):
+        if daily_rate != y[-1]:
+            x.append(x[-1])
+            y.append(daily_rate)
+            labels.append(date)
+        x.append(end)
+        y.append(daily_rate)
+        labels.append(date)
+    return x, y, labels
+
+
 def withdrawal_comparison(frame, gas, data, result):
     if 'balance_plan_season' not in frame:
         return []
@@ -48,22 +64,23 @@ def withdrawal_comparison(frame, gas, data, result):
                       Axis('Давление эксплуатационной зоны', 'кгс/см²'), crosshair=True,
                       y2=Axis('Суточный отбор объекта', 'млн м³/сут', from_zero=True))
         plan_dates = plan.date.dt.strftime('%d.%m.%Y').tolist()
+        step_x, step_y, step_dates = plan_rate_steps(plan_volume, plan_rate, plan_dates)
         chart.series.extend([
-            Series('Давление · техрежим', plan_volume, plan.inner_pressure, 'line', color='#2563eb', labels=plan_dates),
-            Series('Суточный отбор · техрежим', plan_volume, plan_rate, 'line', axis='y2', color='#bd6019', labels=plan_dates),
+            Series('Давление · техрежим', plan_volume, plan.inner_pressure, 'line', color='#696d73', labels=plan_dates),
+            Series('Суточный отбор · техрежим', step_x, step_y, 'line', axis='y2', color='#163e78', labels=step_dates),
         ])
         if not fact.empty:
             fact_volume = fact.cumsum()
-            chart.series.append(Series('Суточный отбор · факт', fact_volume, fact, 'points',
-                                       axis='y2', color='#bd6019', symbol='square',
+            chart.series.append(Series('Суточный отбор · факт', fact_volume, fact, 'line',
+                                       axis='y2', color='#c62828', symbol='square', markers=True, look={'marker': True},
                                        labels=fact.index.strftime('%d.%m.%Y').tolist()))
             if pressures is not None:
                 observed = pressures.loc[fact.index[0]:fact.index[-1]].dropna()
                 if not observed.empty:
                     chart.series.append(Series('Давление · факт', fact_volume.reindex(observed.index, method='ffill'),
-                                               observed, 'points', color='#2563eb', symbol='diamond',
+                                               observed, 'points', color='#e96c0d', symbol='diamond', hollow=True,
                                                labels=observed.index.strftime('%d.%m.%Y').tolist(),
-                                               look={'valueLabels': True, 'label_decimals': 2}))
+                                               look={'valueLabels': True, 'label_decimals': 2, 'label_hide_overlap': False}))
         charts.append(chart)
     if charts:
         result.notes.append(Note('На графике накопленного отбора факт и техрежим имеют собственные накопленные объёмы. '

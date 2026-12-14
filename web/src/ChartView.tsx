@@ -616,7 +616,8 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
           ...(area ? { areaStyle: { color: c, opacity: s.fill ? L.opacity ?? 0.6 : 0.6 } } : {}),
           emphasis: { ...emphasis, lineStyle: { width: width + 1 } } }
       }
-      const big = rows.length > LARGE
+      const keepLabels = L.valueLabels && L.label_hide_overlap === false
+      const big = rows.length > LARGE && !keepLabels
       // Подписи (например, причина отсутствия замера) — текст над точкой; индекс точки совпадает, т.к. пустых точек нет.
       const captions = s.captions ?? null
       const caption = captions ? {
@@ -631,7 +632,8 @@ function toOption(chart: Chart, excludeMode: boolean, tk: ChartTokens, custom: b
       return { ...common, ...(marked ? { data: rows.map((row, i) => i === focused
           ? { value: row, symbolSize: (L.size ?? 9) + 7, itemStyle: { borderColor: tk.ink, borderWidth: 2 } } : row) } : {}),
         type: 'scatter', z: hollow ? 4 : 3, symbol: L.marker === false ? 'none' : markerSymbol(L.shape, SYMBOL[s.symbol]), symbolSize: L.size ?? (big ? 5 : hollow ? 10 : 9),
-        large: big, largeThreshold: LARGE, progressive: 0, ...(labels ? { label: labels, labelLayout: { hideOverlap: true } } : {}),
+        large: big, largeThreshold: LARGE, progressive: 0, ...(labels ? { label: labels,
+          labelLayout: keepLabels ? { hideOverlap: false, moveOverlap: 'shiftY' } : { hideOverlap: true } } : {}),
         itemStyle: {
           ...(hollow
             ? { color: 'rgba(255,255,255,0)', ...edge(L.markerColor ? displayInk(L.markerColor, chart) : c, 1.8) }

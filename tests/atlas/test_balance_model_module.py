@@ -70,11 +70,15 @@ def test_cumulative_comparison_keeps_full_plan_and_partial_fact(monkeypatch):
     result = BalanceComparisonModule().run(data, {'workbook': '/example.xlsm', 'plan_seasons': ['Отбор · 2024-2025']})
     chart = next(c for c in result.charts if c.id == 'balance-withdrawal-comparison-2024-2025')
     plan_pressure, plan_rate, fact_rate, fact_pressure = chart.series
-    assert list(plan_pressure.x) == list(plan_rate.x) == list(range(1, 32))
+    assert list(plan_pressure.x) == list(range(1, 32))
+    assert list(plan_rate.x) == list(range(32))
     assert list(fact_pressure.x) == list(fact_rate.x) == [1, 3]
     assert list(fact_rate.y) == [1, 2]
     assert list(fact_pressure.y) == [70, 71]
-    assert fact_pressure.look['valueLabels']
+    assert fact_rate.kind == 'line' and fact_rate.markers
+    assert fact_pressure.hollow and fact_pressure.look['valueLabels']
+    assert fact_pressure.look['label_hide_overlap'] is False
+    assert len({series.color for series in chart.series}) == 4
     assert plan_rate.axis == fact_rate.axis == 'y2'
 
 
@@ -99,3 +103,15 @@ def test_plan_uses_schedule_without_well_production():
     assert BalanceComparisonModule().options('plan_seasons', data, {}) == ['Отбор · 2024-2025']
     result = apply_monthly_plan(data[D.GAS_DB], None, data[D.PLAN], data.settings, ['Отбор · 2024-2025'])
     assert len(result) == 31
+
+
+
+def test_plan_rate_changes_at_previous_days_cumulative_volume():
+    from atlas.modules.balance_comparison import plan_rate_steps
+
+    rates = pd.Series([1., 1., 2., 2., 0.])
+    dates = ['01.01.2025', '02.01.2025', '03.01.2025', '04.01.2025', '05.01.2025']
+    x, y, labels = plan_rate_steps(rates.cumsum(), rates, dates)
+    assert x == [0, 1, 2, 2, 4, 6, 6, 6]
+    assert y == [1, 1, 1, 2, 2, 2, 0, 0]
+    assert labels[3] == '03.01.2025'

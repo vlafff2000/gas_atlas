@@ -15,6 +15,7 @@ export interface Look {
   size?: number           // размер отметки, px
   markerColor?: string    // цвет отметок линии, если отличается от линии
   opacity?: number        // прозрачность линии и отметок: 1 — непрозрачно
+  label_hide_overlap?: boolean
   valueLabels?: boolean   // подписи значений над столбцами (целые, Times New Roman)
   // модель v2 (atlas/chart_style.py): граница маркера, полый маркер, подписи данных, имя в легенде
   marker_border?: string; marker_border_width?: number; hollow?: boolean
