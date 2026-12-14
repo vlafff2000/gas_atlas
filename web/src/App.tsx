@@ -20,6 +20,7 @@ import { ParamBar, paramVisible } from './ParamBar'
 import { WellFilter } from './WellFilter'
 import type { WellFilter as WellFilterValue } from './api_wells'
 import { PassportPage } from './PassportPage'
+import { GaugeInputs } from './GaugeInputs'
 import { GasPassport } from './GasPassport'
 import { ResearchImport } from './ResearchImport'
 import { FundPage } from './FundPage'
@@ -641,12 +642,17 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       {research && <details className="study-import"><summary>Загрузить записи, отчёты или LAS</summary><ResearchImport key={project.id} project={project.id}
         view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record, target, inputs) => {
           onProject(updated)
-          setParams(old => old && { ...old, view: target, well, record, research: '', report: '', season: '', las_curves: [],
+          setParams(old => old && (old.view === 'trace' && (target === 'gdi' || target === 'reports')
+            ? old
+            : { ...old, view: target, well, record, research: '', report: '', season: '', las_curves: [],
             las_passes: [], ...inputs, ...(target === 'trace' ? { regime_mode: 'auto', trace_overlay: true, regime_windows: '', trace_recovery: false, trace_depth_recovery: false, trace_rates: '', trace_pr: 0, shut_in: '', shut_end: '',
-              flow_from: '', flow_to: '', flow_confirm: false, hydrostatic_confirm: false, horner_confirm: false } : {}) })
+              flow_from: '', flow_to: '', flow_confirm: false, hydrostatic_confirm: false, horner_confirm: false } : {}) }))
         }} /></details> }
 
 
+      {research && params.view === 'trace' &&
+        <GaugeInputs key={JSON.stringify([project.id, project.revision, params.well, params.record])} project={project.id} params={params}
+          apply={inputs => changeParams({ ...params, ...inputs, trace_convert: true })} />}
       {research && (params.view === 'trace' || params.view === 'pressure_trace' || (params.view === 'gdi' && params.variant === 'trace')) &&
         <GasPassport key={project.id} project={project.id} apply={gas_gravity => changeParams({ ...params, gas_gravity, trace_convert: true })} />}
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}
