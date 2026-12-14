@@ -63,15 +63,15 @@ def build_daily(initial, original, gas, inner_pressure=None, object_pressure=Non
 def apply_monthly_plan(gas, production, plan, settings, selected):
     """Заменяет выбранные сезоны месячным планом, равномерным по дням режима.
 
-    Дни режима берутся из расписания проекта либо, если его нет, из наблюдений.
+    Дни режима берутся из расписания проекта.
     Месячный объём распределяется по всем дням режима в месяце, а не только по
     дням расчёта. Нераспознанный план или пустой сезон — ошибка, не нулевой расход.
     """
     from atlas.modules.plan_fact import plan_periods
     if not selected:
         return gas.copy()
-    if production is None or production.empty or plan is None or plan.empty:
-        raise ValueError('Для режима по техкарте нужны расходы по скважинам и импортированный «План по группам».')
+    if plan is None or plan.empty:
+        raise ValueError('Для режима по техкарте импортируйте «План по группам».')
     p = plan.copy()
     p['date'] = pd.to_datetime(p.date).dt.normalize()
     p['period'] = plan_periods(production, p, settings)
@@ -87,7 +87,9 @@ def apply_monthly_plan(gas, production, plan, settings, selected):
         raise ValueError('Для расчёта по месячной техкарте задайте в настройках проекта расписание периодов.')
     from atlas.engine.modules.seasons import schedule_labeler
     labeler = schedule_labeler(schedule)
-    observed = production[['date', 'kind', 'period']].drop_duplicates().copy()
+    observed = (production[['date', 'kind', 'period']].drop_duplicates().copy()
+                if production is not None and not production.empty
+                else pd.DataFrame(columns=['date', 'kind', 'period']))
     observed['date'] = pd.to_datetime(observed.date).dt.normalize()
     observed['selection'] = observed.kind.map({'injection': 'Закачка', 'withdrawal': 'Отбор'}).fillna(observed.kind) + ' · ' + observed.period.astype(str)
     observed['month'] = observed.date.dt.to_period('M').dt.to_timestamp()
@@ -111,7 +113,7 @@ def apply_monthly_plan(gas, production, plan, settings, selected):
             raise ValueError(f'Нет дней режима для {row.period}, {row.month:%m.%Y}: проверьте расписание и техкарту.')
         # План хранится в млн м³ за месяц, БД учёта — тыс. м³/сут.
         q = float(row.plan_volume) * 1000 / len(selected_days)
-        records.extend({'date': day, 'kind': row.kind, 'gas': q} for day in selected_days)
+        records.extend({'date': day, 'kind': row.kind, 'gas': q, 'balance_plan_season': row.selection} for day in selected_days)
     replacements = pd.DataFrame(records)
     if replacements.duplicated(['date', 'kind']).any():
         raise ValueError('Техкарта содержит пересекающиеся месяцы или сезоны.')

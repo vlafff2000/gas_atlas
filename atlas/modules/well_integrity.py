@@ -14,15 +14,28 @@ from .gdi import well_key
 GAS = 'Скопление газа: за колонной'
 YES, NO, MIXED = 'Выявлено', 'Не выявлено', 'Есть положительные и отрицательные записи'
 PRESSURE, RATE = 'кгс/см²', 'м³/сут'
-TECH = re.compile(r'^(?:скоплени[еяй] газа|заколонн\w* переток|дефект\w* |толщина стенки|изменение нгк из-за конструкции)', re.I)
+TECH = re.compile(r'^(?:скоплени[еяй] газа|заколонн\w* переток|дефект\w*\b|нарушени\w* герметичности|негерметичност\w*|толщина стенки|изменение нгк из-за конструкции)', re.I)
 NEGATIVE = re.compile(r'\s*[—–-]\s*не выявлено\s*$', re.I)
 RESERVOIR_GAS = re.compile(r'^скоплени[еяй] газа.*в пласте.коллекторе', re.I)
 
 
+def well_number(value):
+    return re.sub(r'^0+(?=\d)', '', clean_well(value)).upper()
+
+
+def project_wells(data):
+    names = {well_number(well) for well in data.wells}
+    for kind in (D.GIS_ANNOTATIONS, D.ANNULUS):
+        frame = data.get(kind)
+        if frame is not None:
+            names.update(frame.well.dropna().map(well_number))
+    return sorted(names - {''}, key=well_key)
+
+
 def dated(frame, columns):
     out = (frame if frame is not None else pd.DataFrame()).reindex(columns=columns).copy()
-    out['well'] = out.well.fillna('').map(clean_well).astype(object).str.upper().str.replace(r'^0+(?=\d)', '', regex=True)
-    out['date'] = pd.to_datetime(out.date, errors='coerce').astype('datetime64[ns]').dt.normalize()
+    out['well'] = out.well.fillna('').map(well_number)
+    out['date'] = pd.to_datetime(out.date, errors='coerce', format='mixed', dayfirst=True).astype('datetime64[ns]').dt.normalize()
     return out[out.well.ne('') & out.date.notna()]
 
 
@@ -177,9 +190,10 @@ class WellIntegrityModule(Module):
 
     def options(self, name, data, params):
         if name in ('wells', 'chart_well'):
-            wells = sorted(set(findings(data.get(D.GIS_ANNOTATIONS)).well) | set(measurements(data.get(D.ANNULUS)).well), key=well_key)
+            wells = project_wells(data)
             if name == 'chart_well':
-                return ['', *(w for w in wells if not params['wells'] or w in params['wells'])]
+                selected = {well_number(well) for well in params['wells']}
+                return ['', *(w for w in wells if not params['wells'] or w in selected)]
             return wells
         return super().options(name, data, params)
 
@@ -189,16 +203,20 @@ class WellIntegrityModule(Module):
         start, end = [pd.Timestamp(params[key]) if params[key] else None for key in ('date_from', 'date_to')]
         if start is not None and end is not None and start > end:
             raise ParamError('Начало периода должно быть раньше окончания.')
-        if params['wells']:
-            notes = notes.loc[notes.well.isin(params['wells'])]
-            annulus = annulus.loc[annulus.well.isin(params['wells'])]
+        selected = {well_number(well) for well in params['wells']}
+        if selected:
+            notes = notes.loc[notes.well.isin(selected)]
+            annulus = annulus.loc[annulus.well.isin(selected)]
         all_days = per_day(notes)
         notes = period(notes, start, end)
         days = period(all_days, start, end)
         displayed = period(annulus, start, end)
         wells = sorted(set(notes.well) | set(displayed.well), key=well_key)
         if not wells:
-            return Result(notes=[Note('Для выбранных скважин и дат нет данных. Загрузите отчёты ГИС или пометки из Базы ГИС, а также Базу межколонок.')])
+            available = ', '.join(sorted(selected, key=well_key))
+            subject = f'Скважины {available}. ' if available else ''
+            return Result(notes=[Note(subject + 'За выбранный период нет технических пометок ГИС или замеров МКД/МКП. '
+                                      'Загрузите отчёты ГИС, таблицу «Аннотации» Базы ГИС или Базу межколонок.')])
         match = paired(days.loc[days.problem.eq(GAS)], annulus, params)
         positive = match.loc[match.yes]
         criteria = (f'Окно ±{params["match_days"]} сут. МКД > {params["p_threshold"]:g} {PRESSURE}, '
@@ -249,5 +267,8 @@ class WellIntegrityModule(Module):
             pd.concat([match[['well', 'p_date']].rename(columns={'p_date': 'date'}),
                        match[['well', 'q_date']].rename(columns={'q_date': 'date'})]).dropna().drop_duplicates(),
             on=['well', 'date'])]).drop_duplicates(['well', 'date'])
-        result.charts.extend(charts(focus, days, plot_readings))
+        plots = charts(well_number(focus), days, plot_readings)
+        if not plots:
+            result.notes.append(Note(f'Скважина №{focus}. За выбранный период нет данных для графиков.'))
+        result.charts.extend(plots)
         return result

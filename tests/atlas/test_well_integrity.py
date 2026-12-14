@@ -90,3 +90,19 @@ def test_module_builds_report_and_exports_xlsx_using_saved_project_data(tmp_path
         assert any(row[0] == '17' for row in book.active.values)
         svg = client.post(root+'/export', json={**request, 'target': 'chart', 'id': 'integrity-gis-17', 'format': 'svg'})
         assert svg.is_success, svg.text[:2000]
+
+
+def test_project_wells_visible_without_technical_findings(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.store.create('Справочник скважин')
+    projects.store.commit(pid, {
+        'gis_annotations': annotations().iloc[[-1]].assign(date=lambda f: pd.to_datetime(f.date)),
+        'annulus': annulus().iloc[[4]].assign(date=pd.Timestamp('2025-01-15'), p_measured=False, q_measured=False),
+    })
+    with TestClient(create_app(projects)) as client:
+        root = '/api/modules/well_integrity'
+        available = client.post(root+'/options', json={'project': pid, 'param': 'wells', 'params': {}})
+        assert available.json() == ['18', '19']
+        result = client.post(root+'/run', json={'project': pid, 'params': {'wells': ['№018']}})
+        assert result.is_success, result.text
+        assert 'Скважины 18' in str(result.json()['notes'])
