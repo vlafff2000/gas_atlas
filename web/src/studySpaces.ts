@@ -3,7 +3,7 @@ import { inMenu } from './api_projects'
 
 export const studyGroup = 'Исследования скважин'
 const spaces = [
-  { title: 'Записи и интерпретация', tabs: [['research', 'Карточка исследования']] },
+  { title: 'Записи и интерпретация', tabs: [['research', 'Карточка ГДИ и манометры']] },
   { title: 'ГДИ и продуктивность', tabs: [
     ['gdi', 'Индикаторные диаграммы'], ['gdi_trend', 'Динамика A и B'], ['gdi_limits', 'Пределы режима'],
     ['gdi_summary', 'Сезон и КРС'], ['gdi_due', 'План исследований'],

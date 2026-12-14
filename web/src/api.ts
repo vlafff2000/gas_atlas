@@ -271,6 +271,10 @@ export interface ResearchReportReview {
 }
 
 export const api = {
+  gasPassport: (project: string, file: File, password: string) =>
+    request<{ density: number; gravity: number; composition: Record<string, number>; source: string }>(
+      `/api/projects/${encodeURIComponent(project)}/import/gas-passport`,
+      { method: 'POST', body: file, headers: { 'X-PKG-Password': encodeURIComponent(password) } }),
   inspectResearchReport: (project: string, file: File, ocr: boolean, kind: 'gdi' | 'gis' = 'gdi') =>
     request<ResearchReportReview>(`/api/projects/${encodeURIComponent(project)}/import/${kind}-report/inspect?`
       + new URLSearchParams({ name: file.name, ocr: String(ocr) }), { method: 'POST', body: file }),

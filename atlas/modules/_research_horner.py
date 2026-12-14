@@ -70,13 +70,15 @@ def radial_kh(slope, q_thousand, temperature_c):
     return kh_si / 9.869233e-16
 
 
-def horner(result, part, gaps, elapsed, record, params):
+def horner(result, part, gaps, elapsed, record, params, *, estimated=False):
     variable = params['horner_method'] == 'variable'
     method = 'Суперпозиция дебитов' if variable else 'Хорнер'
-    if str(part.location.iloc[0]) != 'downhole' or not params['horner_confirm']:
+    if (not estimated and str(part.location.iloc[0]) != 'downhole') or not params['horner_confirm']:
         result.notes.append(Note('Для радиального анализа нужны забойные замеры и подтверждение радиального режима.',
                                  level='warning'))
         return
+    if estimated:
+        method += ' · расчётное Рзаб'
     history = None
     if variable:
         try:
@@ -122,7 +124,7 @@ def horner(result, part, gaps, elapsed, record, params):
     axis = Axis('Σ(ΔQ/Qпосл)·log₁₀(1 + tᵢ/Δt)' if variable else 'log₁₀[(tработы + Δt)/Δt]')
     prefix = 'superposition' if variable else 'horner'
     chart = Chart(f'{prefix}-{record}', f'КВД · {method}', axis, column)
-    chart.series.append(Series('Замеры в диапазоне PVT', snapshot.horner, snapshot.pseudo, 'points', color='#2563eb'))
+    chart.series.append(Series('Расчёт в диапазоне PVT' if estimated else 'Замеры в диапазоне PVT', snapshot.horner, snapshot.pseudo, 'points', color='#2563eb'))
     result.charts.append(chart)
     covered = snapshot.pseudo.notna()
     if not covered.all():

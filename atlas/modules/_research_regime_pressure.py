@@ -204,3 +204,67 @@ def add_results(result, audit, segments, study_id):
             chart.series.append(Series(label, values[stamp].tolist(), values[key].tolist(), 'points', color=color))
     if chart.series:
         result.charts.append(chart)
+
+
+def recorder_modes(result, trace, location, params, record):
+    """Расчёт по подтверждённым окнам без обязательного отчёта ГДИ."""
+    from ..contract import Note, Stat
+
+    windows = manual_windows(params['regime_windows'])
+    rates = {}
+    for line in params['trace_rates'].splitlines():
+        if not line.strip():
+            continue
+        label, value = (s.strip() for s in line.split(';'))
+        q = float(value.replace(',', '.'))
+        if label in rates or not 0 < q <= 10000:
+            raise ValueError('Нужны уникальные названия и положительные расходы до 10 000.')
+        rates[label] = q
+    labels = [label for label, _, _ in windows]
+    if not rates or any(labels.count(label) != 1 for label in rates):
+        raise ValueError('Каждому расходу должен соответствовать один размеченный режим с тем же названием.')
+    pr = params['trace_pr']
+    chart = Chart(f'trace-pressure-{record}', 'Давление на глубине по режимам',
+                  Axis('Время UTC', scale='time'), Axis('Рзаб, абс.', 'бар'))
+    rows = []
+    for label, start, end in windows:
+        if label not in rates:
+            continue
+        q = rates[label]
+        try:
+            pb, _, series, gaps = sample(trace, (start, end), location, q, params, flowing=True)
+        except ParamError as exc:
+            result.notes.append(Note(f'{label} · {exc}', level='warning'))
+            continue
+        chart.series.append(Series(label, series.date.to_numpy(), series.pressure_bar.to_numpy(), 'points'))
+        dp2 = (pr - pb) * (pr + pb) if pr > pb > 0 else None
+        rows.append(dict(mode=label, q=q, pb=pb, dp2=dp2))
+    if not rows:
+        return
+    result.charts.append(chart)
+    points = pd.DataFrame(rows)
+    result.tables.append(Table('trace-bottom', 'Медиана Рзаб на конце рабочего интервала', points, [
+        Column('mode', 'Режим'), Column('q', 'Q', 'тыс. м³/сут', kind='number'),
+        Column('pb', 'Рзаб, абс.', 'бар', kind='number'), Column('dp2', 'Рпл² − Рзаб²', 'бар²', kind='number')]))
+    if points.dp2.isna().any() or len(points) != len(rates):
+        result.notes.append(Note('Для подбора нужны все указанные режимы и общее Рпл выше каждого Рзаб.', level='warning'))
+        return
+    curve = Chart(f'trace-indicator-{record}', 'Индикаторная диаграмма по записи',
+                  Axis('Q', 'тыс. м³/сут'), Axis('Рпл² − Рзаб²', 'бар²'))
+    curve.series.append(Series('Режимы', points.q, points.dp2, 'points'))
+    result.charts.append(curve)
+    distinct = []
+    for q in sorted(points.q):
+        if not distinct or not close_rate(q, distinct[-1]):
+            distinct.append(q)
+    if len(distinct) < MIN_DISTINCT:
+        result.notes.append(Note('Для подбора A и B нужны три различимых дебита.'))
+        return
+    a, b, score = calculation.fit(points.q, points.dp2)
+    if any(v is None or not np.isfinite(v) for v in (a, b, score)) or min(a, b) < 0:
+        result.notes.append(Note('Не удалось подобрать физически допустимую кривую.', level='warning'))
+        return
+    x = np.linspace(0, points.q.max(), 100)
+    curve.series.append(Series('AQ + BQ²', x, a*x + b*x*x, 'line'))
+    result.summary.extend([Stat('A · бар² / (тыс. м³/сут)', f'{a:.6g}'),
+                           Stat('B · бар² / (тыс. м³/сут)²', f'{b:.6g}'), Stat('R²', f'{score:.4f}')])
