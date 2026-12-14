@@ -271,6 +271,13 @@ export interface ResearchReportReview {
 }
 
 export const api = {
+  gaugeInputs: (project: string, well: string, record: string, report?: string) =>
+    request<{
+      well: string; date: string; report: string; roughness_url: string; notes: string[]
+      reports: { id: string; date: string; name: string }[]
+      values: { key: string; label: string; value: number | string; unit: string; source: string; check: boolean }[]
+      rates: { name: string; value: number; in_calc: boolean }[]
+    }>(`/api/projects/${encodeURIComponent(project)}/import/gauge-inputs`, json('POST', { well, record, report })),
   gasPassport: (project: string, file: File, password: string) =>
     request<{ density: number; gravity: number; composition: Record<string, number>; source: string }>(
       `/api/projects/${encodeURIComponent(project)}/import/gas-passport`,

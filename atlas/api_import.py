@@ -33,7 +33,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from . import gas_passport
+from . import gas_passport, gauge_inputs
 from . import gis_reports, import_checklist, render, research_import, research_reports
 from .api import Failure, error
 from .contract import MissingData, ParamError
@@ -118,6 +118,8 @@ def routes(projects) -> list[Route]:
 
     pid = lambda request: request.path_params['pid']   # noqa: E731
     return [
+        Route("/api/projects/{pid}/import/gauge-inputs",
+              _wrap(lambda r, b: gauge_inputs.preview(projects, pid(r), b)), methods=["POST"]),
         Route('/api/projects/{pid}/import/gas-passport',
               _wrap(lambda r, b: gas_passport.inspect(b, r.headers.get('x-pkg-password', '')), raw_body=True),
               methods=['POST']),

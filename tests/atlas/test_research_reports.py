@@ -128,3 +128,40 @@ def test_pvzg_uses_native_z_and_viscosity_for_kvd(tmp_path):
     scan.items[0].values[''] = '40'
     _, model = reports.pvt_comparison({'base_model': str(deck)}, SimpleNamespace(p_res=None), scan)
     assert model is None
+
+
+def test_gauge_inputs_combines_saved_report_and_construction(tmp_path, monkeypatch):
+    stub_report(monkeypatch)
+    projects = Projects(tmp_path)
+    pid = projects.store.create('Манометр')
+    projects.store.commit(pid, {'construction': pd.DataFrame([
+        dict(well='17', date=pd.Timestamp('2026-01-01'), element='НКТ',
+             top_m=0., bottom_m=737.4, inner_diameter_mm=70.),
+        dict(well='17', date=pd.Timestamp('2026-01-01'), element='Перфорация',
+             top_m=758., bottom_m=768., inner_diameter_mm=None),
+        dict(well='17', date=pd.Timestamp('2027-01-01'), element='НКТ',
+             top_m=0., bottom_m=750., inner_diameter_mm=89.),
+    ])})
+    base = f'/api/projects/{pid}/import'
+    with TestClient(create_app(projects)) as client:
+        preview = client.post(base+'/gdi-report/inspect', params={'name': '17.pdf'}, content=PDF)
+        assert preview.is_success, preview.text
+        saved = client.post(base+'/gdi-report/apply', json={'token': preview.json()['token'], 'append': False})
+        assert saved.is_success, saved.text
+        trace = client.post(base+'/research-file', params=dict(
+            name='17.csv', well='17', origin='2026-12-09T09:53:39', unit='bar',
+            reference='absolute', location='tubing'), content=b'elapsed_s;pressure\n0;42\n60;43\n')
+        assert trace.is_success, trace.text
+        request = {'well': '17', 'record': trace.json()['record']}
+        reply = client.post(base+'/gauge-inputs', json=request)
+        assert reply.is_success, reply.text
+        inputs = reply.json()
+        values = {row['key']: row for row in inputs['values']}
+        assert inputs['report']
+        assert values['diameter_mm']['value'] == 70.
+        assert values['depth_tvd']['value'] == 763. and values['depth_tvd']['check']
+        assert values['pipe_length']['value'] == 763. and values['pipe_length']['check']
+        assert values['trace_pr']['value'] == 90.22118 and values['trace_pr']['check']
+        assert values['roughness_mm']['value'] == .045
+        assert [r['value'] for r in inputs['rates']] == [200., 220.]
+        assert client.post(base+'/gauge-inputs', json={**request, 'report': 'elsewhere'}).status_code == 400

@@ -138,17 +138,22 @@ def well_rows(frames, dataset, well):
     return frame.loc[frame.well.astype(str).eq(well)].copy() if frame is not None else pd.DataFrame()
 
 
+def construction_at(frames, well, started):
+    construction = well_rows(frames, 'construction', well)
+    if 'date' in construction:
+        dates = pd.to_datetime(construction.date, errors='coerce')
+        eligible = dates.notna() & dates.dt.normalize().le(started.normalize())
+        if eligible.any():
+            return construction.loc[dates.eq(dates[eligible].max()) | dates.isna()]
+        return construction.loc[dates.isna()]
+    return construction
+
+
 def comparisons(frames, study, scan, diameter, tubing_depth):
     from .passport_card import classify
 
     started = pd.Timestamp(study.started)
-    construction = well_rows(frames, 'construction', study.well)
-    if 'date' in construction:
-        dates = pd.to_datetime(construction.date, errors='coerce')
-        construction = construction.loc[dates.isna() | dates.le(started)].copy()
-        dates = dates.loc[construction.index]
-        if dates.notna().any():
-            construction = construction.loc[dates.eq(dates.max()) | dates.isna()]
+    construction = construction_at(frames, study.well, started)
     tubing = pd.DataFrame()
     perf = []
     if not construction.empty:
@@ -287,7 +292,7 @@ class Reports:
         formation_temp = scalar(scan, 'Пластовая температура', '°C')
         pvt_rows, pvt_input = pvt_comparison(manifest['settings'], study, scan)
         metadata = dict(name=filename, well=study.well, started=study.started.isoformat(), source=source,
-                        method=study.method_raw, fields=report_values(scan), pages=['\n'.join(page) for page in pages],
+                        method=study.method_raw, reservoir_kgf_cm2=study.p_res, perforations=study.perforations, fields=report_values(scan), pages=['\n'.join(page) for page in pages],
                         comparisons=[*comparisons(frames, study, scan, diameter, tubing_depth), *pvt_rows],
                         pvt_input=pvt_input,
                         issues=[list(issue) for issue in study.issues], diameter_mm=diameter, tubing_depth=tubing_depth, formation_temperature=formation_temp,
