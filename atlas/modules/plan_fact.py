@@ -32,18 +32,33 @@ def month_label(ts: pd.Timestamp) -> str:
     return f'{MONTHS[ts.month - 1].capitalize()} {ts.year}'
 
 
-def plan_periods(prod: pd.DataFrame, plan: pd.DataFrame, settings: Mapping[str, Any]) -> pd.Series:
+def plan_periods(prod: pd.DataFrame | None, plan: pd.DataFrame, settings: Mapping[str, Any]) -> pd.Series:
     """Сезон каждой строки плана: тот, что факт имеет в этом месяце; нет факта — правило сезонов проекта."""
-    months = plan.date.dt.to_period('M').dt.to_timestamp()
-    seen = prod.assign(month=prod.date.dt.to_period('M').dt.to_timestamp())
-    seen = seen[seen.kind.isin(plan.kind.unique())]
-    known = seen.groupby(['kind', 'month']).period.agg(lambda s: s.value_counts().index[0])
-    keys = pd.MultiIndex.from_arrays([plan.kind, months])
-    out = pd.Series(known.reindex(keys).to_numpy(), index=plan.index, dtype=object)
+    out = pd.Series(None, index=plan.index, dtype=object)
+    if prod is not None and not prod.empty:
+        months = plan.date.dt.to_period('M').dt.to_timestamp()
+        seen = prod.assign(month=prod.date.dt.to_period('M').dt.to_timestamp())
+        seen = seen[seen.kind.isin(plan.kind.unique())]
+        known = seen.groupby(['kind', 'month']).period.agg(lambda s: s.value_counts().index[0])
+        keys = pd.MultiIndex.from_arrays([plan.kind, months])
+        out = pd.Series(known.reindex(keys).to_numpy(), index=plan.index, dtype=object)
     missing = out.isna()
     if missing.any():
-        guess = legacy.periods_for(plan.loc[missing, ['date', 'kind']], settings)
-        out.loc[missing] = guess.period.to_numpy()
+        unmatched = plan.loc[missing, ['date', 'kind']].copy()
+        from atlas.engine.modules.seasons import run_label
+        schedule = sorted((pd.Timestamp(day).normalize(), kind) for day, kind in settings.get('season_schedule') or ())
+        for index, row in unmatched.iterrows():
+            first = row.date.to_period('M').start_time
+            stop = first + pd.offsets.MonthBegin()
+            labels = {run_label(kind, start) for i, (start, kind) in enumerate(schedule)
+                      if kind == row.kind and start < stop
+                      and (i == len(schedule) - 1 or schedule[i + 1][0] > first)}
+            if len(labels) == 1:
+                out.at[index] = next(iter(labels))
+        unresolved = out.isna()
+        if unresolved.any():
+            guess = legacy.periods_for(plan.loc[unresolved, ['date', 'kind']], settings)
+            out.loc[unresolved] = guess.period.to_numpy()
     return out
 
 

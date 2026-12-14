@@ -58,11 +58,11 @@ class BalanceModelModule(Module):
             p = data[PROD]
             return sorted(set(p.kind.map({'injection': 'Закачка', 'withdrawal': 'Отбор'}).fillna(p.kind) + ' · ' + p.period.astype(str)))
         if name == 'plan_seasons':
-            if PROD not in data or PLAN not in data:
+            if PLAN not in data:
                 return []
             from .plan_fact import plan_periods
             plan = data[PLAN].copy()
-            plan['period'] = plan_periods(data[PROD], plan, data.settings)
+            plan['period'] = plan_periods(data.get(PROD), plan, data.settings)
             return sorted(set(plan.kind.map({'injection': 'Закачка', 'withdrawal': 'Отбор'}).fillna(plan.kind) + ' · ' + plan.period.astype(str)))
         return super().options(name, data, params)
 
@@ -105,6 +105,9 @@ class BalanceModelModule(Module):
             raise ParamError(f'Балансовая модель: {exc}') from exc
         rows = pd.DataFrame([asdict(v) for v in values])
         rows['date'] = pd.to_datetime(rows.date)
+        if 'balance_plan_season' in gas:
+            plan_days = gas.dropna(subset=['balance_plan_season']).set_index('date').balance_plan_season
+            rows['balance_plan_season'] = rows.date.map(plan_days)
         # Начальное давление — заданное условие, а не независимый контрольный замер.
         rows.loc[0, ['inner_pressure_fact', 'object_pressure_fact']] = np.nan
         rows['z_inner'] = rows.inner_pressure.map(calibration.z)
@@ -185,7 +188,10 @@ class BalanceModelModule(Module):
                    ('gas_inventory', 'Объём газа', 'млн м³', 'number'), ('inner_pore_volume', 'ГПО эксплуатационной зоны', 'млн м³', 'number'),
                    ('outer_pore_volume', 'ГПО внешней зоны', 'млн м³', 'number'), ('z_inner', 'Z эксплуатационной зоны', '', 'number'),
                    ('z_outer', 'Z внешней зоны', '', 'number')]
-        result.tables.append(Table('balance-results', 'Результаты расчёта', rows[[c[0] for c in columns]],
+        result_keys = [c[0] for c in columns]
+        if 'balance_plan_season' in rows:
+            result_keys.append('balance_plan_season')
+        result.tables.append(Table('balance-results', 'Результаты расчёта', rows[result_keys],
                                    [Column(k, label, unit, 3 if kind == 'number' else None, kind) for k, label, unit, kind in columns]))
         for i, (name, variant) in enumerate(alternatives, 1):
             result.tables.append(Table(f'balance-results-variant-{i}', f'Результаты: {name}', variant[[c[0] for c in columns]],
