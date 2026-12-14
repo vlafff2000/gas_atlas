@@ -227,7 +227,25 @@ def temporal(data, params):
                               events=list(chart.events))
             auxiliary.series.append(Series(column.label, points.date.to_numpy(), points[column.key].to_numpy(), 'points'))
             result.charts.append(auxiliary)
-    if params['view'] == 'pressure_trace':
+    combined = params['view'] == 'trace'
+    if params['view'] == 'buildup' or combined and params.get('trace_recovery'):
+        recovery = clean
+        estimated = combined and params.get('trace_convert') and params.get('trace_depth_recovery')
+        if estimated:
+            if (location in ('НКТ', 'затрубье') and params['hydrostatic_confirm'] and params['depth_tvd'] > 0
+                    and params['gas_gravity'] >= .1 and params['z_factor'] >= .1 and (absolute or params['atmosphere'] > 0)):
+                inlet = clean.pressure_bar if absolute else clean.pressure_bar + params['atmosphere']
+                recovery = clean.assign(reference='absolute', pressure_bar=static_gas_pressure(
+                    inlet, params['depth_tvd'], params['gas_gravity'], params['temperature'], params['z_factor']))
+            else:
+                result.notes.append(Note('Для расчётной КВД подтвердите сухой столб в НКТ или затрубье, проверьте глубину, отсчёт давления и свойства газа.', level='warning'))
+                recovery = None
+        if recovery is not None:
+            buildup(result, recovery, gaps, record, 'расчётное, абс.' if estimated else reference, params, estimated=estimated)
+        if combined and any(c.id == f'buildup-{record}' for c in result.charts):
+            chart.events.append(Event(utc(params['shut_in']), 'КВД', 'regime',
+                                      x_end=utc(params['shut_end']) if params['shut_end'] else None))
+    if params['view'] == 'pressure_trace' or combined and params.get('trace_convert'):
         if absolute:
             inlet = clean.pressure_bar
         elif params['atmosphere'] > 0:
@@ -235,15 +253,33 @@ def temporal(data, params):
         else:
             result.notes.append(Note('Введите атмосферное давление для перехода к абсолютному.', level='warning'))
             return result
+        if combined and params['regime_mode'] == 'manual' and params['trace_rates'].strip():
+            from ._research_regime_pressure import recorder_modes
+            if location == 'шлейф':
+                result.notes.append(Note('Нельзя использовать шлейф как устье.', level='warning'))
+                return result
+            try:
+                recorder_modes(result, (clean.assign(pressure_bar=inlet), gaps), str(raw.location.iloc[0]), params, record)
+            except ValueError as exc:
+                result.notes.append(Note(f'Проверьте интервалы и дебиты (название; Q). {exc}', level='warning'))
+            for c in result.charts:
+                if c.id == f'trace-pressure-{record}':
+                    c.events = list(chart.events)
+            return result
         if params['depth_tvd'] <= 0 or params['z_factor'] < .1 or params['gas_gravity'] < .1:
             result.notes.append(Note('Укажите вертикальный перепад глубины и допустимые параметры газа (относительная плотность и Z не ниже 0,1).', level='warning'))
             return result
-        if location != 'затрубье' or not params['hydrostatic_confirm']:
-            result.notes.append(Note('Расчёт доступен для записи в затрубье при подтверждённом статическом сухом газовом столбе.', level='warning'))
+        if location == 'НКТ' and params['pressure_method'] == 'two_sections':
+            params = {**params, 'port_tvd': 0}
+            if not params['hydrostatic_confirm']:
+                result.notes.append(Note('Подтвердите сухой газ и связь НКТ с интервалом притока.', level='warning'))
+                return result
+        elif location != 'затрубье' or not params['hydrostatic_confirm']:
+            result.notes.append(Note('Подтвердите сухой столб в затрубье. Для НКТ выберите метод с потоком и задайте длину от устья.', level='warning'))
             return result
         pressure_result(result, clean.assign(inlet_bar=inlet), record, params)
-    if params['view'] == 'buildup':
-        buildup(result, clean, gaps, record, reference, params)
+        if combined and result.charts[-1].id == f'trace-pressure-{record}':
+            result.charts[-1].events = list(chart.events)
     return result
 
 
@@ -321,7 +357,7 @@ def pressure_result(result, values, record, params):
     result.charts.append(chart)
 
 
-def buildup(result, clean, gaps, record, reference, params):
+def buildup(result, clean, gaps, record, reference, params, *, estimated=False):
     if not params['shut_in']:
         result.notes.append(Note('Укажите время остановки по журналу. КВД строится по выбранному интервалу записи.'))
         return
@@ -339,6 +375,10 @@ def buildup(result, clean, gaps, record, reference, params):
     if part.empty:
         result.notes.append(Note('В выбранном интервале нет измерений.', level='warning'))
         return
+    if estimated and (part.pressure_bar.le(0).any() or
+                      'q_thousand_m3_day' in part and part.q_thousand_m3_day.dropna().ne(0).any()):
+        result.notes.append(Note('Для КВД на глубине нужны положительные абсолютные давления и остановка без расхода.', level='warning'))
+        return
     initial = float(part.pressure_bar.iloc[0])
     elapsed = (part.date - start).dt.total_seconds()
     change = part.pressure_bar - initial
@@ -354,14 +394,17 @@ def buildup(result, clean, gaps, record, reference, params):
         t_hours = (tail.date - tail.date.iloc[0]).dt.total_seconds().to_numpy() / 3600
         speed = float(np.polyfit(t_hours, tail.pressure_bar.to_numpy(), 1)[0])
         result.summary.append(Stat(f'Скорость по последним {len(tail)} точкам', f'{speed:.3g} бар/ч'))
-    result.notes.append(Note('ΔP отсчитывается от первого доступного замера после остановки. '
+    if estimated:
+        result.notes.append(Note('КВД и производная по расчётному Рзаб. Гидростатика сухого газа с постоянными Z и температурой.'))
+    else:
+        result.notes.append(Note('ΔP отсчитывается от первого доступного замера после остановки. '
                              'Диагностика строится по записанному давлению. Для оценки параметров пласта нужны '
                              'подтверждённое забойное давление, свойства газа и история дебитов.'))
     result.charts.append(Chart(f'buildup-{record}', 'Кривая восстановления давления',
                                Axis('После остановки', 'ч'), Axis(f'Давление ({reference})', 'бар'),
-                               series=[Series('Измерения', elapsed.to_numpy() / 3600, part.pressure_bar.to_numpy(), 'points')]))
+                               series=[Series('Расчётное Рзаб' if estimated else 'Измерения', elapsed.to_numpy() / 3600, part.pressure_bar.to_numpy(), 'points')]))
     if params['use_horner']:
-        horner(result, part, gaps, elapsed, record, params)
+        horner(result, part, gaps, elapsed, record, params, estimated=estimated)
     later = elapsed.gt(0)
     if later.sum() < 3:
         return

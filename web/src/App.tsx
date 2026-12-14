@@ -20,6 +20,7 @@ import { ParamBar, paramVisible } from './ParamBar'
 import { WellFilter } from './WellFilter'
 import type { WellFilter as WellFilterValue } from './api_wells'
 import { PassportPage } from './PassportPage'
+import { GasPassport } from './GasPassport'
 import { ResearchImport } from './ResearchImport'
 import { FundPage } from './FundPage'
 import { TableView } from './TableView'
@@ -344,7 +345,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const [excludeMode, setExcludeMode] = useState(false)
   const [researchPoint, setResearchPoint] = useState<string | null>(null)
   const [stageMode, setStageMode] = useState('1')
-  const [stagePick, setStagePick] = useState<{ start?: number } | null>(null)
+  const [stagePick, setStagePick] = useState<{ start?: number; kind?: "mode" | "recovery" | "flow" } | null>(null)
   const research = spec.id === 'research'
   useShared(research ? `research:${project.id}` : '', research ? params : null, next => {
     if (research && next) setParams(next)
@@ -353,7 +354,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
     setResearchPoint(null)
     setStageMode('1')
     setStagePick(null)
-  }, [params?.view, params?.research, params?.well, params?.season])
+  }, [params?.view, params?.research, params?.well, params?.season, params?.record])
   const [toast, setToast] = useState<{ text: string; undo: boolean } | null>(null)
   const [pageSize, setPageSize] = useState<number>(remembered.get('chartPage', 6))
   const [page, setPage] = useState(1)
@@ -470,6 +471,9 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       else if (next.well !== params.well && next.research === params.research && next.view === params.view)
         next = { ...next, research: '', gis_seasons: [], record: '', report: '', las_curves: [], las_passes: [] }
       else if (next.season !== params.season && next.research === params.research) next = { ...next, research: '' }
+      if (next.record !== params.record || next.well !== params.well)
+        next = { ...next, regime_windows: '', regime_mode: 'auto', trace_recovery: false, trace_depth_recovery: false, trace_rates: '', trace_pr: 0, shut_in: '', shut_end: '',
+          flow_from: '', flow_to: '', flow_confirm: false, hydrostatic_confirm: false, horner_confirm: false }
       if (next.research !== params.research || next.well !== params.well || next.season !== params.season)
         next = { ...next, diagnosis_order: false, diagnosis_steady: false, diagnosis_windows: '', diagnosis_journal: '', diagnosis_modes: '',
           pressure_static_window: '', pressure_reservoir_source: 'report', pressure_flow_record: '', pressure_static_record: '', pressure_static_confirm: false }
@@ -487,7 +491,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
     const second = Math.round(time / 1000) * 1000
     const first = stagePick.start
     if (first === undefined) {
-      setStagePick({ start: second })
+      setStagePick({ ...stagePick, start: second })
       return
     }
     if (second <= first) {
@@ -495,6 +499,26 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       return
     }
     const format = (value: number) => new Date(value).toISOString().slice(0, 19).replace('T', ' ')
+    if (params.view === 'trace') {
+      const start = format(first), end = format(second)
+      if (stagePick.kind === 'recovery') changeParams({ ...params, trace_recovery: true, trace_depth_recovery: false, shut_in: start, shut_end: end, horner_confirm: false })
+      else if (stagePick.kind === 'flow') changeParams({ ...params, flow_from: start, flow_to: end, flow_confirm: false })
+      else {
+        const lines = params.regime_mode === 'manual' ? String(params.regime_windows || '').split('\n').filter(Boolean) : []
+        if (lines.some(line => {
+          const [, from = '', to = ''] = line.split(';').map(field => field.trim().replace(' ', 'T'))
+          return Date.parse(from + 'Z') < second && Date.parse(to + 'Z') > first
+        })) {
+          setToast({ text: 'Интервал пересекается с размеченным режимом.', undo: false })
+          return
+        }
+        const windows = [...lines, `Режим ${lines.length + 1}; ${start}; ${end}`].join('\n')
+        if (windows.length > 5000) { setToast({ text: 'Превышен лимит разметки в 5000 символов.', undo: false }); return }
+        changeParams({ ...params, regime_mode: 'manual', regime_windows: windows })
+      }
+      setStagePick(null)
+      return
+    }
     const existing = String(params.diagnosis_windows || '').split('\n').filter(line => line.trim() && line.split(';')[0].trim() !== stageMode)
     const utc = (value: string) => Date.parse(value.replace(' ', 'T') + (/Z$|[+-]\d\d:\d\d$/.test(value) ? '' : 'Z'))
     if (existing.some(line => {
@@ -611,14 +635,20 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       </div>
 
       <ChartKinds spec={spec} values={params} onChange={changeParams} />
+      {research && (params.view !== 'trace'
+        ? <button type="button" className="quiet" onClick={() => changeParams({ ...params, view: 'trace' })}>ГДИ по манометрам</button>
+        : <p>Выберите запись или загрузите файл. Проверьте границы режимов на первом графике. Включите пересчёт на глубину и при наличии остановки выделите КВД.</p>)}
       {research && <details className="study-import"><summary>Загрузить записи, отчёты или LAS</summary><ResearchImport key={project.id} project={project.id}
         view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record, target, inputs) => {
           onProject(updated)
           setParams(old => old && { ...old, view: target, well, record, research: '', report: '', season: '', las_curves: [],
-            las_passes: [], ...inputs, ...(target === 'trace' ? { regime_mode: 'auto', trace_overlay: true } : {}) })
+            las_passes: [], ...inputs, ...(target === 'trace' ? { regime_mode: 'auto', trace_overlay: true, regime_windows: '', trace_recovery: false, trace_depth_recovery: false, trace_rates: '', trace_pr: 0, shut_in: '', shut_end: '',
+              flow_from: '', flow_to: '', flow_confirm: false, hydrostatic_confirm: false, horner_confirm: false } : {}) })
         }} /></details> }
 
 
+      {research && (params.view === 'trace' || params.view === 'pressure_trace' || (params.view === 'gdi' && params.variant === 'trace')) &&
+        <GasPassport key={project.id} project={project.id} apply={gas_gravity => changeParams({ ...params, gas_gravity, trace_convert: true })} />}
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}
       {builder
         ? <WellFilter project={project.id} revision={project.revision} value={params.well_filter as WellFilterValue | null}
@@ -743,6 +773,18 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
               </select>
             </label>
           })}
+          {research && params.view === 'trace' && status.kind === 'done' && result.charts.length > 0 &&
+            <div className="toolbar">
+              {stagePick ? <>
+                <strong role="status">Нажмите на первом графике {stagePick.start === undefined ? 'начало' : 'конец'} интервала · UTC</strong>
+                <button type="button" className="quiet" onClick={() => setStagePick(null)}>Отмена</button>
+              </> : <>
+                <button type="button" onClick={() => { setPage(1); setStagePick({ kind: 'mode' }) }}>{params.regime_mode === 'manual' ? 'Добавить режим' : 'Разметить режимы вручную'}</button>
+                <button type="button" className="quiet" onClick={() => { setPage(1); setStagePick({ kind: 'recovery' }) }}>Выделить КВД</button>
+                {!!params.trace_convert && params.pressure_method === 'two_sections' &&
+                  <button type="button" className="quiet" onClick={() => { setPage(1); setStagePick({ kind: 'flow' }) }}>Интервал постоянного Q</button>}
+              </>}
+            </div>}
           <CommandBar result={result} project={project.id} onDone={text => exclusionDone(text, false)} onError={text => setToast({ text, undo: false })} />
           {research && params.view === 'gdi' && status.kind === 'done' &&
             (result.tables.some(table => table.id === 'research-stage-proposals') || result.charts.some(chart => chart.id.includes('-trace-'))) && (
@@ -806,7 +848,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                     onDownload={(format, dpi) => api.exportChart(spec.id, project.id, params, c.id, format, dpi)} />
                 ) : (
                   <LazyMount key={c.id}><ChartView selectedPoint={research ? researchPoint : undefined}
-                    onTimePick={research && params.view === 'gdi' && stagePick && c.id.includes('-trace-') ? setStageBoundary : undefined}
+                    onTimePick={research && stagePick && ((params.view === 'gdi' && c.id.includes('-trace-')) || (params.view === 'trace' && c === result.charts[0])) ? setStageBoundary : undefined}
                     onPointSelect={research ? setResearchPoint : undefined} chart={c} module={spec.id} excludeMode={excludeMode} onExclude={excludePoint} onConfirm={confirmPoint} onNote={text => setToast({ text, undo: false })}
                     mapLink={mapLink}
                     onOpenWell={spec.id === 'pressure' && params ? (well, date) => changeParams({
