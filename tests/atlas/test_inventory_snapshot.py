@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULES = [
     'an_report', 'an_revision', 'an_wf_table', 'builder', 'exclusions', 'filter_history', 'fund', 'gdi', 'gdi_trend', 'gdi_summary', 'gdi_limits', 'gdi_due', 'repair_effect', 'ggh', 'krs_status', 'krs_report',
     'elpro_compare', 'gas_accounting', 'seasonal', 'seasonal_groups', 'injection-decline', 'groups', 'fund_hist', 'histograms', 'overview', 'plan_fact', 'pressure', 'production', 'quality', 'response',
-    'water', 'wells', 'gis',
+    'water', 'wells', 'gis', 'research', 'well_integrity', 'production_lab',
+    'balance-model', 'balance-comparison', 'withdrawal-planning',
 ]
 REMOVED_ON_PURPOSE: dict[str, str] = {}   # id модуля -> причина; пусто, ничего не удалено
 
@@ -24,7 +25,7 @@ DATASET_KINDS = [
     'bottom', 'construction', 'pressure_match', 'plan', 'ggh', 'elpro', 'annulus',
     'gas_db', 'model', 'model_object', 'model_cells',
     'well_geo', 'gis_packs', 'gis_observations', 'gis_intervals', 'gis_thermobaric', 'gis_filling', 'gis_annotations', 'krs_works', 'krs_priority', 'krs_plan', 'gdi_program', 'gdi_sand',
-    'pressure_survey',
+    'pressure_survey', 'gdi_report', 'gdi_trace', 'gis_las', 'gis_report',
 ]
 
 # Сколько пунктов со статусом ✅ стоит в каждом чек-листе паритета (docs/parity/*.md).

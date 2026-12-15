@@ -1,3 +1,4 @@
+import { matchTerms } from './workflow'
 import { studyGroup } from './studySpaces'
 import { PeriodDate, isEndParam } from './PeriodDate'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -122,6 +123,13 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
   const isWells = isWellsParam
   const home = Math.max(0, sections.findIndex(([, ps]) => ps.some(isWells)))
   const before = sections[home]?.[1].find(isWells)      // перед этим списком стоит фильтр; нет такого — в начале раздела
+  const [query, setQuery] = useState('')
+  const many = sections.reduce((n, [,ps]) => n + ps.length, 0) > 7
+  const filter = many ? query.trim() : ''
+  const matches = matchTerms(filter)
+  const hits = sections.map(([title, ps], index) => !filter || matches(title)
+    || (index === home && matches('Фильтр скважин'))
+    || ps.some(p => matches([title, p.label, p.unit, ...(p.options ?? []).map(o => o.label)].join(' '))))
   const filterField = <WellFilter project={project} revision={revision} value={values.well_filter as Filter | null} onChange={setFilter} />
   return (
     <div className={'param-bar' + (collapsed ? ' collapsed' : '')}>
@@ -134,16 +142,22 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
       </button>
       {/* свёрнутые поля остаются на странице: списки сами подбирают варианты по умолчанию */}
       <div className="param-sections" hidden={collapsed}>
+      {many && <div className="param-search">
+        <input type="search" value={query} onChange={e => setQuery(e.target.value)}
+          aria-label="Найти параметр" placeholder="Найти параметр…" />
+        {filter && <><span role="status">{hits.some(Boolean) ? 'Разделов найдено ' + hits.filter(Boolean).length : 'Параметр не найден'}</span>
+          <button type="button" className="quiet small" onClick={() => setQuery('')}>Показать все параметры</button></>}
+      </div>}
       {sections.length === 0 && (
         <fieldset className="param-section" aria-label="Фильтр скважин"><span className="param-title" aria-hidden="true">Выбор данных</span>
           <div className="param-fields">{filterField}</div></fieldset>
       )}
       {sections.map(([title, params], at) => {
         const folding = spec.group === studyGroup && !!title && at !== home && at !== 0
-        const expanded = !folding || !!unfolded[title]
+        const expanded = !!filter || !folding || !!unfolded[title]
         return (
-        <fieldset key={title || '-'} className="param-section" aria-label={title || undefined}>
-          {folding ? <button className="study-fold" type="button" aria-expanded={expanded}
+        <fieldset key={title || '-'} hidden={!hits[at]} className="param-section" aria-label={title || undefined}>
+          {folding && !filter ? <button className="study-fold" type="button" aria-expanded={expanded}
             onClick={() => setUnfolded(old => ({ ...old, [title]: !expanded }))}>
             {expanded ? '▾' : '▸'} {title}</button> : <span className="param-title" aria-hidden="true">{title}</span>}
           <div className="param-fields" hidden={!expanded}>

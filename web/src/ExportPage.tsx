@@ -1,3 +1,4 @@
+import { ChartPager } from './FindResult'
 import { responseZeroFormat } from './responseZero'
 // Раздел «Экспорт» (5.8: app/ui/export_panel.py). Поля формы называются как виджеты 5.8 — шаблоны общие.
 import { UndoButtons, useUndo, useUndoValue, type Undo } from './useUndo'
@@ -11,7 +12,7 @@ import { WordViewerPane } from './WordViewer'
 import { exportApi, projectsApi, saveLink, type ExportChoices, type ExportPlan, type ExportResult, type Form, type LayoutCheck, type QualityReport, type WordPreview } from './api_projects'
 import { Toast, type PageProps } from './ProjectPage'
 import { wellPresetApi, type WellPreset } from './api_wells'
-import { ExportAnyChart } from './ExportAnyChart'
+import { ExportAnyChart, type ChartSelection } from './ExportAnyChart'
 import { AxisStyleFields, ChartStyleFields, Choice, Color, Num as FNum, SeriesExtraFields, compact } from './FormatFields'
 import { LINE_STYLES, MARKER_SHAPES, type Look } from './chartStyle'
 import type { AxisStyle, ChartStyle } from './api'
@@ -77,10 +78,11 @@ const groupOf = (choices: ExportChoices, well: string) => choices.mapping[well] 
 type TabFilter = { groups?: string[]; wells?: string[] }
 
 /** Без локального хранилища черновика: форма живёт, пока открыт раздел; для повтора — шаблоны. */
-export function ExportPage({ project, onProject, view = 'export' }: PageProps & { view?: 'export' | 'pack' | 'ggh' }) {
+export function ExportPage({ project, onProject, initialChart, view = 'export' }: PageProps & { initialChart?: ChartSelection; view?: 'export' | 'pack' | 'ggh' }) {
+  const [incoming, setIncoming] = useState(initialChart)
   const [form, setForm] = useState<Form>({})
   const [choices, setChoices] = useState<ExportChoices | null>(null)
-  const [tab, setTab] = useState<string | null>(view === 'pack' || view === 'ggh' ? view : null)
+  const [tab, setTab] = useState<string | null>(initialChart ? 'any' : view === 'pack' || view === 'ggh' ? view : null)
   const [plan, setPlan] = useState<ExportPlan | null>(null)
   const [planKey, setPlanKey] = useState('')
   const [showPreview, setShowPreview] = useState(false)
@@ -211,7 +213,15 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     setBusy(label); setError(null)
     try { await work() } catch (e) { setError((e as Error).message) } finally { setBusy(null) }
   }
-  const preview = () => run('preview', async () => { await prepare(); setShowPreview(true) })
+  const previewArea = useRef<HTMLElement>(null)
+  const branches = useRef<HTMLElement>(null)
+  const preview = () => run('preview', async () => {
+    const next = await prepare()
+    const first = next.charts.find(c => c.module === current)
+    if (first && !next.charts.some(c => c.module === current && c.name === chart)) setChart(first.name)
+    setShowPreview(true)
+    requestAnimationFrame(() => previewArea.current?.scrollIntoView({ block: 'start' }))
+  })
   const chartDocs = (form.fmt_chart_docs as Record<string, FormatDoc> | undefined) ?? {}
   const putChartDoc = (name: string, doc: FormatDoc) => {
     const next = { ...chartDocs }
@@ -260,18 +270,20 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   const packNoSeasons = modules.includes('pack') && KINDS.some(([k]) => ((form.pack_kinds as string[] | undefined) ?? ['withdrawal', 'injection']).includes(k)
     && Array.isArray(form[`pack_periods_${k}`]) && (form[`pack_periods_${k}`] as string[]).length === 0)
 
+  // Пока открыт «Любой график», не строим параллельно пакет на каждую запись настроек в проект.
+  const singleChart = tab === 'any'
   // Автоматическое обновление предпросмотра (как флажок 5.8).
   useEffect(() => {
-    if (!form.auto || !ready) return
+    if (singleChart || !form.auto || !ready) return
     let alive = true
     const timer = setTimeout(() => { fetchPlan(form).then(p => { if (alive) { setPlan(p); setPlanKey(planned); setShowPreview(true) } }).catch(() => undefined) }, 400)
     return () => { alive = false; clearTimeout(timer) }
-  }, [form, key, planned, project.id, ready])
+  }, [form, key, planned, project.id, ready, singleChart])
 
   // Открытый предпросмотр реагирования сразу следует за изменением периода.
   const responseDates = JSON.stringify(form.response_dates ?? null)
   useEffect(() => {
-    if (form.auto || !showPreview || !ready || !modules.includes('response') || !form.response_dates) return
+    if (singleChart || form.auto || !showPreview || !ready || !modules.includes('response') || !form.response_dates) return
     let alive = true
     const timer = window.setTimeout(() => {
       fetchPlan(form).then(p => { if (alive) { setPlan(p); setPlanKey(planned) } })
@@ -279,10 +291,10 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
     }, 400)
     return () => { alive = false; window.clearTimeout(timer) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [responseDates, project.id])
+  }, [responseDates, project.id, singleChart])
 
   // Картинка выбранного графика (макет файла, 150 DPI при выбранной ширине).
-  const shownPlan = plan && planKey === planned ? plan : null
+  const shownPlan = !singleChart && plan && planKey === planned ? plan : null
   const previewModule = shownPlan?.charts.find(c => c.name === chart)?.module ?? ''
   const previewExclusions = exclusions || previewModule === 'response'
   const extraSel = EXTRAS.includes(previewModule)   // у пакета и ГГХ только картинка файла
@@ -308,12 +320,12 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
 
   // Открытый предпросмотр обновляется сам, когда меняется проект (исключили точку).
   useEffect(() => {
-    if (!showPreview || !ready || !plan || planKey === key) return
+    if (singleChart || form.auto || !showPreview || !ready || !plan || planKey === planned) return
     let alive = true
     fetchPlan(form).then(p => { if (alive) { setPlan(p); setPlanKey(planned) } }).catch(() => undefined)
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.revision])
+  }, [project.revision, singleChart])
 
   // Интерактивный вид того же графика; после исключения точки меняется ревизия проекта и график строится заново.
   useEffect(() => {
@@ -597,31 +609,49 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
   }
 
   const selectTab = (id: string) => {
+    if (id !== 'any') setIncoming(undefined)
     setFormatOpen(false)
     setFormatPreview(null)
     setTab(id)
   }
+  const destinations = [...choices.modules, ...extraTabs.map(([id, label]) => ({ id, label }))]
+  const included = (id: string) => id === 'gis' ? form.gis_enabled === true : modules.includes(id)
+  const inPackage = destinations.filter(m => m.id !== 'any' && included(m.id))
+  const selectOnly = () => setForm(f => ({ ...f, modules: current === 'gis' ? [] : [current], gis_enabled: current === 'gis' }))
   const tabsRow = (
-      <div className="tabs" role="tablist">
+    <section ref={branches} className="export-branches" aria-label="Разделы экспорта">
+      <div className="tabs" role="tablist" aria-label="Настроить раздел">
         {choices.modules.map(m => (
           <button key={m.id} type="button" role="tab" aria-selected={m.id === current} onClick={() => selectTab(m.id)}
-            className={modules.includes(m.id) ? 'on' : undefined}>{m.label}</button>
+            className={included(m.id) ? 'on' : undefined}>{m.label}</button>
         ))}
         {extraTabs.map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={id === current} onClick={() => selectTab(id)}
-            className={modules.includes(id) ? 'on' : undefined}>{label}</button>
+            className={included(id) ? 'on' : undefined}>{label}</button>
         ))}
       </div>
+      {current === 'any' ? <p className="export-summary">Скважины и период можно изменить в «Формат → Построение». Настройки пакетной выгрузки сохраняются.</p> :
+        <div className="export-summary">
+          <strong>В пакет включено · {inPackage.length}</strong>
+          <span>{inPackage.map(m => m.label).join(' · ') || 'Выберите раздел для выгрузки'}</span>
+          <button type="button" className="quiet small" disabled={busy !== null || (inPackage.length === 1 && included(current))}
+            title="Оставить в выгрузке только текущий раздел, сохранив параметры остальных" onClick={selectOnly}>Только эта вкладка</button>
+        </div>}
+    </section>
   )
-  if (current === 'any') return <><Title undo={undo} />{tabsRow}<TabWellFilter tab={current} choices={choices} form={form} projectId={project.id} onChange={() => undefined} /><ExportAnyChart project={project} onProject={onProject} /></>
+  if (current === 'any') return <><Title undo={undo} />{tabsRow}<ExportAnyChart initial={incoming} project={project} onProject={onProject} /></>
 
   return (
     <>
       <Title undo={undo} />
+      {tabsRow}
       <ReadyFiles files={ready_files} pid={project.id} busy={busy !== null} onBundle={bundle} />
 
       <details className="table-block">
-        <summary className="block-head"><h3>Шаблоны параметров экспорта</h3></summary>
+        <summary className="block-head"><h3>Шаблоны и сохранённые параметры разделов</h3></summary>
+        <div className="toolbar pad">
+          <button type="button" className="quiet" disabled={busy !== null} onClick={sync}>Взять сохранённые параметры разделов</button>
+        </div>
         <div className="form-row pad">
           <label className="field">
             <span className="field-label">Сохраненный шаблон</span>
@@ -640,20 +670,17 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
         </div>
       </details>
 
-      <div className="toolbar">
-        <button type="button" className="quiet" disabled={busy !== null} onClick={sync}>Взять сохранённые параметры разделов</button>
-      </div>
-
-
-      {tabsRow}
       <TabWellFilter tab={current} choices={choices} form={form} projectId={project.id}
         onChange={(groups, wells) => setTabFilter(current, groups, wells)} />
-      {current === 'pack' ? packPanel : current === 'gis' ? gisPanel : current === 'ggh' ? gghPanel : (
-        <label className="toggle"><input type="checkbox" checked={modules.includes(current)}
-          onChange={e => setEnabled(current, e.target.checked)} /> Включить вкладку в выгрузку</label>
-      )}
-      <div className="toolbar">
-        <button type="button" onClick={() => { setFormatPreview(null); setFormatOpen(true) }}>Формат…</button>
+      {current === 'pack' ? packPanel : current === 'gis' ? gisPanel : current === 'ggh' ? gghPanel : null}
+      <div className="toolbar export-scope">
+        <button type="button" className="quiet" onClick={() => { setFormatPreview(null); setFormatOpen(true) }}>Формат…</button>
+        <strong>{destinations.find(d => d.id === current)?.label}</strong>
+        {current !== 'gis' && !EXTRAS.includes(current) && <>
+          <span className="spacer" />
+          <label className="toggle"><input type="checkbox" checked={modules.includes(current)}
+            onChange={e => setEnabled(current, e.target.checked)} /> Включить вкладку в выгрузку</label>
+        </>}
       </div>
 
       {formatOpen && !formatPreview && <ExportFormatDialog subtitle={styleLabel(current, choices)}
@@ -703,24 +730,33 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
         </div>
       </details>}
 
-      <div className="toolbar">
+      {readyPlan && <div className="export-output">
+        <span>Файлы в архиве</span>
+        <strong>{formats.length ? formats.join(' · ').toUpperCase() : 'Форматы не выбраны'}</strong>
+        <span>Word создаётся отдельно или вместе с архивом по кнопке «Скачать всё».</span>
+      </div>}
+      <div className="toolbar export-actions">
         <Check {...F} field="auto" label="Автоматически обновлять предпросмотр" def={false} />
         <span className="spacer" />
         {busy && <span className="pulse">{{ all: 'Создание всех файлов выгрузки и общего ZIP…', preview: 'Подготовка перечня графиков и расчетных таблиц…', archive: 'Создание архива…', word: 'Создание Word-отчета…', pack: 'Построение графиков всех скважин, это может занять несколько минут…', ggh: 'Построение графиков и страниц ГГХ…', bundle: 'Объединение созданных файлов…' }[busy] ?? 'Выполняется…'}</span>}
         <button type="button" className="quiet" disabled={!ready || busy !== null} onClick={preview}>Предпросмотр</button>
-        <button type="button" className="primary" disabled={busy !== null || packNoSeasons} onClick={exportAll}
+        <button type="button" className="primary" disabled={!inPackage.length || busy !== null || packNoSeasons} onClick={exportAll}
           title="Все включённые вкладки (модули, пакет, ГГХ, ГИС при включении) одним ZIP">Скачать всё</button>
-        <button type="button" className="quiet" disabled={!ready || busy !== null || packNoSeasons} onClick={checkQuality}
+        <button type="button" className="quiet" disabled={!readyPlan || busy !== null || packNoSeasons} onClick={checkQuality}
           title="Найти графики, где что-то налезает, обрезано или слишком мелко; файлы не создаются">Проверить качество</button>
         <button type="button" className="quiet" disabled={!ready || busy !== null || packNoSeasons} onClick={makeArchive}>Сформировать архив</button>
         <button type="button" className="quiet" disabled={!ready || busy !== null || packNoSeasons} onClick={makeWord}>Создать отчет Word</button>
       </div>
-      {!ready && <div className="note info">Включите хотя бы один модуль в выгрузку.</div>}
+      {!ready && <div className="note info">{inPackage.length ? 'Для ГИС доступны отдельные отчёты и «Скачать всё».' : 'Чтобы создать файлы, включите вкладку в выгрузку.'}</div>}
+      {ready && !readyPlan && <p className="muted">Проверка качества доступна для основных разделов с графиками.</p>}
+      {showPreview && ready && !shownPlan && !busy && !form.auto && <p className="muted">Параметры изменились. Нажмите «Предпросмотр», чтобы обновить список графиков.</p>}
       {error && <div className="note warning" role="alert">{error}</div>}
 
       {shownPlan && (
-        <section className="table-block">
-          <div className="block-head"><h3>Состав выгрузки</h3></div>
+        <section className="table-block preview-area" ref={previewArea}>
+          <div className="block-head"><h3>Состав выгрузки</h3>
+            <button type="button" className="quiet small" onClick={() => branches.current?.scrollIntoView()}>К настройкам ↑</button>
+          </div>
           <p className="muted pad">Графиков: {shownPlan.charts.length}; таблиц: {shownPlan.tables.length}. Предпросмотр строит только выбранный график.
             При массовом экспорте остальные строятся последовательно; каждый модуль сохраняется в один общий архив или документ без разбиения.</p>
           {shownPlan.note && <div className="note info pad-x">{shownPlan.note}</div>}
@@ -731,15 +767,8 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                   {shownPlan.charts.map(c => <option key={c.name} value={c.name}>{c.name}</option>)}
                 </select>
               </label>
-              <div className="toolbar">
-                {[-1, 1].map(step => {
-                  const position = shownPlan.charts.findIndex(c => c.name === chart)
-                  const next = position < 0 ? undefined : shownPlan.charts[position + step]
-                  return <button key={step} type="button" disabled={!next} onClick={() => next && setChart(next.name)}>
-                    {step === -1 ? 'Предыдущий график' : 'Следующий график'}
-                  </button>
-                })}
-              </div>
+              <ChartPager items={shownPlan.charts.map(c => ({ title: c.name, kind: destinations.find(m => m.id === c.module)?.label || c.module }))}
+                index={shownPlan.charts.findIndex(c => c.name === chart)} select={i => setChart(shownPlan.charts[i].name)} />
               <div className="toolbar">
 
                 {extraSel && <span className="muted small-text">Пакет по фонду и ГГХ показываются картинкой файла.</span>}
@@ -767,7 +796,7 @@ export function ExportPage({ project, onProject, view = 'export' }: PageProps & 
                         setFormatPreview({ module: previewModule, chart: liveChart.chart, name: chart })
                         setFormatOpen(true)
                       } }} excludeMode={excludeMode && previewExclusions} onExclude={excludePoint}
-                        onDownload={async () => { throw new Error('Файлы выгрузки создаются кнопками «Сформировать архив» и «Создать отчет Word».') }} />
+                        />
                     : <p className="pulse">Построение графика…</p>}
                 </>
               ) : (

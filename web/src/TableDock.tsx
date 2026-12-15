@@ -1,6 +1,6 @@
 // Единая область таблиц модуля: кнопки с названиями, как у графиков; можно показать две таблицы рядом или друг под другом.
 // Невидимые таблицы остаются смонтированными (правки и отметки не теряются), а ещё не открывавшиеся не создаются — большие подгружаются при первом показе.
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useImperativeHandle, useState, type Ref, type ReactNode } from 'react'
 import type { Table } from './api'
 
 export type TableLayout = 'one' | 'cols' | 'rows'
@@ -22,12 +22,13 @@ function load(scope: string): Saved {
 }
 
 interface Props {
+  selectRef?: Ref<(id: string) => void>
   tables: Table[]
   scope: string                                  // модуль/страница: выбор запоминается отдельно
   render: (table: Table) => ReactNode
 }
 
-export function TableDock({ tables, scope, render }: Props) {
+export function TableDock({ tables, scope, render, selectRef }: Props) {
   const [saved, setSaved] = useState<Saved>(() => load(scope))
   useEffect(() => { setSaved(load(scope)) }, [scope])
   const ids = tables.map(t => t.id)
@@ -40,11 +41,15 @@ export function TableDock({ tables, scope, render }: Props) {
   useEffect(() => { setOpened(o => [...new Set([...o, ...shown.split('|').filter(Boolean)])]) }, [shown])
   useEffect(() => { setOpened([]) }, [scope])
 
-  if (tables.length === 0) return null
   const commit = (next: Saved) => {
     setSaved(next)
     try { localStorage.setItem(key(scope), JSON.stringify(next)) } catch { /* только до перезагрузки */ }
   }
+  useImperativeHandle(selectRef, () => id => {
+    if (!ids.includes(id) || visible.includes(id)) return
+    commit({ ...saved, sel: saved.layout === 'one' ? [id] : [id, ...visible.slice(0, 1)] })
+  })
+  if (tables.length === 0) return null
   const pick = (id: string, add: boolean) => {
     if (saved.layout === 'one' && !add) return commit({ sel: [id], layout: 'one' })
     if (visible.includes(id)) {

@@ -117,6 +117,7 @@ export function BuilderRecipes({ catalog, layout, onApply }: {
   catalog: BuilderCatalog | null; layout: BuilderLayout; onApply: (title: string, series: BuilderRow[]) => void
 }) {
   const [mode, setMode] = useState<Mode>('withdrawal')
+  const [onlyReady, setOnlyReady] = useState(false)
   const [problem, setProblem] = useState('')
   const empty = layout.series.length === 0
   if (!catalog) return null
@@ -126,14 +127,15 @@ export function BuilderRecipes({ catalog, layout, onApply }: {
     if (!empty && !window.confirm('Текущие ряды графика будут заменены готовым графиком. Продолжить?')) return
     setProblem(''); onApply(built.title, built.series)
   }
+  const items = RECIPES.map(recipe => {
+    const built = recipe.build(catalog, mode)
+    return { ...recipe, reason: typeof built === 'string' ? built : '' }
+  })
+  const available = items.filter(item => !item.reason)
   const body = (
     <>
       {empty && (
-        <ol className="recipe-steps">
-          <li><b>Выберите данные.</b> Готовый график ниже или поле в дереве слева.</li>
-          <li><b>Что по осям.</b> В карточке ряда задайте поля X и Y.</li>
-          <li><b>Готово.</b> График справа; подписи, оси и вид настраиваются кнопками «Настройка».</li>
-        </ol>
+        <p className="recipe-steps">Выберите готовый график или начните с поля данных. Ряды, шкалы и подписи можно изменить после построения.</p>
       )}
       <div className="kind-group" role="radiogroup" aria-label="Режим">
         <span className="kind-label">Режим</span>
@@ -142,12 +144,16 @@ export function BuilderRecipes({ catalog, layout, onApply }: {
             onClick={() => { setMode(m); setProblem('') }}>{MODE_LABEL[m]}</button>
         ))}
       </div>
+      <label className="toggle"><input type="checkbox" checked={onlyReady}
+        onChange={e => { setOnlyReady(e.target.checked); setProblem('') }} />
+        Только доступные по данным проекта ({available.length} из {items.length})</label>
       <div className="recipe-list">
-        {RECIPES.map(r => (
-          <button key={r.id} type="button" className="recipe" onClick={() => apply(r)} title={r.hint}>
-            <b>{r.label}</b><small>{r.hint}</small>
+        {(onlyReady ? available : items).map(r => (
+          <button key={r.id} type="button" className="recipe" onClick={() => apply(r)} title={r.hint} disabled={!!r.reason}>
+            <b>{r.label}</b><small>{r.reason || r.hint}</small>
           </button>
         ))}
+        {onlyReady && available.length === 0 && <p>Нет доступных графиков. Снимите флажок, чтобы увидеть, какие данные нужны.</p>}
       </div>
       {problem && <div className="note warning" role="alert">{problem}</div>}
       <p className="muted recipe-note">Ряды можно потом править вручную: откройте карточку ряда.</p>

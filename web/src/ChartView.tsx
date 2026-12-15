@@ -90,7 +90,7 @@ interface Props {
   /** Адрес на Карты ГСП для скважины из подсказки; null — скважины нет в проекте, кнопки нет. */
   mapLink?: (well: string) => string | null
   /** Выгрузка файла; `view` — вид графика на экране (настройка рядов, границы осей, масштаб, легенда): файл должен совпасть с экраном. */
-  onDownload: (format: string, dpi: number, view: ChartExportView) => Promise<void>
+  onDownload?: (format: string, dpi: number, view: ChartExportView) => Promise<void>
   /** PNG графика для буфера обмена (как при выгрузке): кнопка «Копировать» для вставки в презентацию или письмо. */
   onCopy?: (view: ChartExportView) => Promise<Blob>
   /** Точки линий в окне оси X: при увеличении (и в режимах «Замеры» / «Исключать точки») прореженная линия заменяется точками окна. */
@@ -1879,7 +1879,7 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
             </button>
           </span>}
           {onCopy && <CopyButton onCopy={() => onCopy(screenView())} />}
-          <DownloadMenu onDownload={(format, dpi) => onDownload(format, dpi, screenView())} screen={{ name: chart.title, file: screenFile }} />
+          <DownloadMenu screenOnly={!onDownload} onDownload={onDownload && ((format, dpi) => onDownload(format, dpi, screenView()))} screen={{ name: chart.title, file: screenFile }} />
         </span>
       </figcaption>
       {settings && createPortal(format ? (
@@ -2221,7 +2221,7 @@ export function CopyButton({ onCopy }: { onCopy: () => Promise<Blob> }) {
 }
 
 export function DownloadMenu({ onDownload, screen, screenOnly }: {
-  onDownload: (format: string, dpi: number) => Promise<void>
+  onDownload?: (format: string, dpi: number) => Promise<void>
   /** Пилот: файл, который рисует сам экранный график (ECharts), без Matplotlib. */
   screen?: { name: string; file: (kind: 'png' | 'svg', dpi: number) => Promise<Blob> }
   /** Только файлы, которые рисует экран (схема скважины, планшет): серверных форматов у такого рисунка нет. */
@@ -2245,13 +2245,13 @@ export function DownloadMenu({ onDownload, screen, screenOnly }: {
       if (format.startsWith('screen-')) {
         const kind = format === 'screen-svg' ? 'svg' : 'png'
         await saveFileWithPicker(screen!.file(kind, dpi), `${screen!.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'график'}.${kind}`)
-      } else await onDownload(format, dpi)
+      } else if (onDownload) await onDownload(format, dpi)
       setOpen(false)
     } catch (e) { setFailure((e as Error).message) } finally { setBusy(false) }
   }
   return (
     <div className="download" ref={root}>
-      <button type="button" className="quiet small" aria-expanded={open} onClick={() => setOpen(o => !o)}>Скачать</button>
+      <button type="button" className="quiet small" aria-expanded={open} onClick={() => setOpen(o => !o)}>{screenOnly ? 'Снимок' : 'Скачать'}</button>
       {open && (
         <div className="popover right">
           <label className="inline-field">Формат
@@ -2261,12 +2261,15 @@ export function DownloadMenu({ onDownload, screen, screenOnly }: {
               {screen && !screenOnly && <optgroup label="Как на экране (ECharts)"><option value="screen-svg">SVG как на экране</option><option value="screen-png">PNG как на экране</option></optgroup>}
             </select>
           </label>
+          <p className="download-hint">{format.startsWith('screen-') ? 'Вид с экрана с текущим масштабом.' :
+            format === 'xlsx' ? 'Диаграмма Excel и таблица значений.' : format === 'svg' ? 'Векторный рисунок для отчёта. Увеличивается без потери резкости.' :
+            format === 'pdf' ? 'Отдельный документ для печати.' : 'Растровое изображение для презентации.'}</p>
           {format !== 'xlsx' && format !== 'screen-svg' && <label className="inline-field">DPI
             <select value={dpi} onChange={e => setDpi(Number(e.target.value))}>
               {[300, 600, 1200].map(d => <option key={d} value={d}>{d}</option>)}
             </select>
           </label>}
-          <button type="button" className="primary" disabled={busy} onClick={go}>{busy ? 'Готовлю файл…' : `Скачать ${format.toUpperCase()}`}</button>
+          <button type="button" className="primary" disabled={busy} onClick={go}>{busy ? 'Готовлю файл…' : `Скачать ${format.replace('screen-', '').toUpperCase()}`}</button>
           {failure && <p className="field-error">{failure}</p>}
         </div>
       )}
