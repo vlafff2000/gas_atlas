@@ -1,3 +1,4 @@
+import { taskSources } from './taskSources'
 import type { ModuleSpec, Project } from './api'
 import { inMenu } from './api_projects'
 
@@ -18,7 +19,7 @@ export function studySpaces(modules: ModuleSpec[], project: Project | null, acti
   // В LAB доступны все вкладки, пока пользователь сам не настроил меню.
   const items = modules.filter(m => m.group === studyGroup &&
     (active === m.id || inMenu(m.id, project)))
-  const available = (m: ModuleSpec) => !project || m.needs.every(k => project.tables[k])
+  const available = (m: ModuleSpec) => !project || !taskSources(m, project.tables).missing
   const result = spaces.map(space => {
     const tabs = space.tabs.flatMap(([id, label]) => {
       const m = items.find(item => item.id === id)

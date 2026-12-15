@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { hasSource } from './navigation'
+import { taskSources } from './taskSources'
 import type { ModuleSpec, Project } from './api'
 import { importApi } from './api_import'
 import { ATLAS_DATA, MODULE_INPUTS, type DataGuide } from './dataHelp'
@@ -8,7 +8,7 @@ export function sourceLink(item: DataGuide) {
   return item.href?.startsWith('#/@import') ? item.href + '/guide/' + item.id : item.href
 }
 
-function FileRequirements({ item }: { item: DataGuide }) {
+export function FileRequirements({ item }: { item: DataGuide }) {
   const [failure, setFailure] = useState('')
   return <div className="file-requirements">
     <strong>{item.format}</strong>
@@ -22,18 +22,23 @@ function FileRequirements({ item }: { item: DataGuide }) {
 }
 
 export function ModuleSources({ spec, project }: { spec: ModuleSpec; project: Project }) {
-  const ids = [...new Set([...spec.needs, ...spec.optional, ...(MODULE_INPUTS[spec.id] ?? [])])]
-  const missing = spec.needs.filter(id => !hasSource(project.tables, id))
+  const { missing, paths } = taskSources(spec, project.tables)
+  const required = new Set(paths.flat())
+  const ids = [...new Set([...required, ...spec.optional, ...(MODULE_INPUTS[spec.id] ?? [])])]
+  const alternatives = paths.length > 1
   const entries = ids.flatMap(id => ATLAS_DATA.find(d => d.id === id) ?? [])
   if (!entries.length) return null
-  return <details className="module-sources" open={missing.length > 0}>
-    <summary>{missing.length ? 'Какие данные нужно загрузить' : 'Данные и форматы файлов'}
-      <span>{missing.length ? 'Не хватает наборов · ' + missing.length : 'Источники · ' + entries.length}</span></summary>
+  return <details className="module-sources" open={missing}>
+    <summary>{missing ? 'Какие данные нужно загрузить' : 'Данные и форматы файлов'}
+      <span>{missing && alternatives ? 'На выбор' : 'Источники · ' + entries.length}</span></summary>
+    {alternatives && <p className="muted">Для начала достаточно одного варианта.</p>}
+    {missing && alternatives && <ul className="input-options">{paths.map(path =>
+      <li key={path.join('-')}>{path.map(id => entries.find(e => e.id === id)?.title ?? id).join(' + ')}</li>)}</ul>}
     {entries.map(item => {
-      const needed = missing.includes(item.id)
+      const needed = missing && required.has(item.id) && !alternatives && !project.tables[item.id]
       const rows = project.tables[item.id]
       return <details key={item.id} open={needed}>
-        <summary>{item.title}<span>{rows ? 'В проекте · ' + rows.toLocaleString('ru-RU') : needed ? 'Требуется' : spec.needs.includes(item.id) ? 'Из БД давлений' : 'Дополнительно'}</span></summary>
+        <summary>{item.title}<span>{rows ? 'В проекте · ' + rows.toLocaleString('ru-RU') : needed ? 'Требуется' : required.has(item.id) ? 'Вариант загрузки' : 'Дополнительно'}</span></summary>
         <FileRequirements item={item} />
         {item.href && item.href !== '#/' + spec.id && <a href={sourceLink(item)}>{item.href.startsWith('#/@import') ? 'Перейти к загрузке' : item.where}</a>}
       </details>

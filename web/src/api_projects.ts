@@ -1,7 +1,7 @@
 import { saveUrlAs } from './desktopDownload'
 // Клиент API разделов «Проекты», «Настройки» и «Экспорт» (atlas/api_projects.py, atlas/api_export.py).
 import { ApiError, type Chart, type Project } from './api'
-import { menuPrefs } from './menuPrefs'
+import { classicMenu, menuPrefs } from './menuPrefs'
 import type { Finding, SceneElement } from './exportStageLogic'
 
 export type Form = Record<string, unknown>
@@ -218,10 +218,11 @@ export function projectMenuHidden(project: Project | null): Set<string> {
   return new Set(Object.keys(PAGE_OF).filter(id => PAGE_OF[id] && !menu.includes(PAGE_OF[id])))
 }
 
-/** Скрытые разделы и модули: выбор пользователя, а пока его нет — состав меню объекта. */
+/** Скрытые разделы и модули: выбор пользователя, меню объекта 5.8 применяется по умолчанию только в классическом режиме. */
 export function hiddenPages(project: Project | null): Set<string> {
   const saved = menuPrefs.get()
-  return saved ? new Set(saved.hidden) : projectMenuHidden(project)
+  if (saved) return new Set(saved.hidden)
+  return classicMenu.get() ? projectMenuHidden(project) : new Set()
 }
 
 export function inMenu(id: string, project: Project | null): boolean {
