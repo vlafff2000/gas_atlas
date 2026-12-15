@@ -1,3 +1,5 @@
+import { ProjectHome } from './ProjectHome'
+import { taskSources } from './taskSources'
 import type { ChartSelection } from './ExportAnyChart'
 import { studyGroup, studySpaces } from './studySpaces'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -39,7 +41,7 @@ import { EmptyProjectSteps, hasData, NewProjectSteps } from './FirstSteps'
 import { HelpPage } from './HelpPage'
 import { SectionSearch } from './SectionSearch'
 import { TaskMenu } from './TaskMenu'
-import { areaTitle, hasSource, labelOf, type Section } from './navigation'
+import { areaTitle, labelOf, type Section } from './navigation'
 import { ModuleSources, sourceLink } from './SourceGuide'
 import { ATLAS_DATA } from './dataHelp'
 import { WindowButtons } from './WindowButtons'
@@ -133,9 +135,9 @@ export function App() {
     }))) : []),
     { id: '@import', title: 'Импорт данных', group: 'Данные', hint: 'загрузка файлов' },
     { id: '@help', title: 'Справка: форматы данных', group: 'Данные', hint: 'какие файлы и колонки принимает каждый модуль FAQ' },
-    ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description, missing: !!project && m.needs.some(n => !hasSource(project.tables, n)) }))),
+    ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description, missing: !!project && taskSources(m, project.tables).missing }))),
     ...(project && !hiddenGroups.has(PAGES_GROUP) ? PROJECT_PAGES.filter(p => inMenu(p.id, project)).map(p => ({ id: p.id, title: p.title, group: PAGES_GROUP })) : []),
-  ], [groups, project, menu])
+  ], [groups, project, menu, classic])
 
   const current = page?.startsWith('@import') ? '@import' : page?.startsWith('@help') ? '@help' : page ?? spec?.id
   const activeSection = sections.find(s => s.id === current)
@@ -145,10 +147,14 @@ export function App() {
     })),
   ], [sections])
   const openProject = (id: string) => { loadProjects().then(() => setProjectId(id)) }
-  const createDemo = async (large = false) => {
-    const { id } = await api.createDemo(large)
+  const startProject = async (id: string) => {
     await loadProjects()
     setProjectId(id)
+    if (!classic && !page?.startsWith('@import')) location.hash = '#/overview'
+  }
+  const createDemo = async (large = false) => {
+    const { id } = await api.createDemo(large)
+    await startProject(id)
   }
 
   if (fatal) return <div className="fatal"><h1>Газовый атлас</h1><p>{fatal}</p></div>
@@ -162,7 +168,7 @@ export function App() {
           {projects?.map(p => <option key={p.id} value={p.id}>{p.name}{p.demo ? ' (демо)' : ''}</option>)}
         </select>
       </label>
-      <SidebarNewProject onCreated={async id => { await loadProjects(); setProjectId(id) }} />
+      <SidebarNewProject onCreated={startProject} />
     </div>
   )
 
@@ -205,12 +211,12 @@ export function App() {
                     className={s.tabs.some(t => t.ready) ? undefined : 'no-data'}
                     title={s.tabs.map(t => t.title).join(' · ')}>{s.title}</a></li>
                 }) : items.filter(m => inMenu(m.id, project)).map(m => {
-                  const missing = project ? m.needs.filter(n => !hasSource(project.tables, n)) : []
+                  const missing = project && taskSources(m, project.tables).missing
                   return (
                     <li key={m.id}>
                       <a href={'#/' + m.id} aria-current={!page && m.id === spec?.id ? 'page' : undefined}
-                         className={missing.length ? 'no-data' : undefined}
-                         title={missing.length ? 'В проекте нет нужных данных' : m.description}>
+                         className={missing ? 'no-data' : undefined}
+                         title={missing ? 'В проекте нет нужных данных' : m.description}>
                         {m.title}
                       </a>
                     </li>
@@ -256,13 +262,15 @@ export function App() {
           </div>}
           <button type="button" className="quiet small" onClick={() => setHelp(true)}>Горячие клавиши</button>
         </div>}
+        {project && !page && spec?.id === 'overview' && !classic && <ProjectHome key={project.id} project={project}
+          modules={(modules ?? []).filter(m => sections.some(s => s.id === m.id))} sections={sections} />}
         {page?.startsWith('@help') ? (
           <HelpPage key={page} tab={page.slice(6)} />
         ) : page?.startsWith('@import') ? (
           <ImportPage key={page} project={project} modules={(modules ?? []).filter(m => sections.some(s => s.id === m.id))} onProject={updateProject} pressure={page.startsWith('@import/pressure')} researchFiles={page.startsWith('@import/research')} guideId={page.split('/guide/')[1]}
                       onCreated={async id => { await loadProjects(); setProjectId(id) }} />
         ) : projects && projects.length === 0 ? (
-          <NewProjectSteps onDemo={createDemo} onOpen={openProject} />
+          <NewProjectSteps onDemo={createDemo} onOpen={openProject} classic={classic} />
         ) : page === '@funds' && project ? (
           <FundPage key={project.id} project={project} onProject={updateProject} />
         ) : page === '@passport' && project ? (
@@ -270,7 +278,7 @@ export function App() {
         ) : page && project && projects ? (
           <ProjectPages page={page} initialChart={transfer.current?.project === project.id ? transfer.current : undefined} project={project} projects={projects} onProject={updateProject} onOpen={openProject} />
         ) : spec && project && spec.id === 'overview' && !hasData(project) && !project.demo ? (
-          <EmptyProjectSteps project={project} />
+          classic ? <EmptyProjectSteps project={project} /> : null
         ) : spec && project ? (
           <>
             {space && <header className="study-heading">
@@ -329,15 +337,16 @@ function withSettings(spec: ModuleSpec, params: Params, project: Project): Param
 const PAGE_SIZES = [1, 2, 4, 6, 10, 20]
 
 function ModuleView({ spec, project, onProject, openExport }: { openExport: OpenExport; spec: ModuleSpec; project: Project; onProject: (p: Project) => void }) {
+  const isHome = !usePref(classicMenu) && spec.id === 'overview'
   const [two, setTwo] = useState<boolean>(spec.panels > 1 && remembered.get(`two:${spec.id}`, false))
   const toggleTwo = (on: boolean) => { setTwo(on); remembered.set(`two:${spec.id}`, on) }
   return (
     <>
-      {spec.group !== studyGroup && <header className="module-title">
-        <div>
+      {spec.group !== studyGroup && (!isHome || spec.panels > 1) && <header className="module-title">
+        {!isHome && <div>
           <h1>{spec.title}</h1>
           {spec.description && <p className="lede">{spec.description}</p>}
-        </div>
+        </div>}
         {spec.panels > 1 && (
           <label className="toggle" title="Две независимые панели с собственными фильтрами рядом">
             <input type="checkbox" checked={two} onChange={e => toggleTwo(e.target.checked)} />
@@ -439,13 +448,16 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
       const own = 'well_filter' in local || 'well_filter' in (state.panel ?? {}) || !legacy ? {} : { well_filter: legacy }
       const query = new URLSearchParams(location.hash.split('?')[1])
       const well = query?.get('well')
+      const view = query.get('view')
+      const fromOverview = research && !well && view && ['trace', 'gdi', 'reports', 'las', 'gis'].includes(view)
+        ? { view } : {}
       const fromPassport = well && (spec.id === 'gdi' || spec.id === 'gdi_trend')
         ? { wells: [well], well_filter: null, ...(spec.id === 'gdi' ? { seasons: [], date_from: null, date_to: null } : {}) }
         : research && well ? { well, well_filter: null, season: '', research: query.get('card') ?? '', gis_seasons: [],
         view: query.get('view') === 'gis' ? 'gis' : 'gdi', record: '', report: '', variant: 'calculated',
         diagnosis_modes: '', diagnosis_windows: '', diagnosis_journal: '', diagnosis_order: false, diagnosis_steady: false,
         pressure_static_confirm: false, pressure_static_record: '', pressure_flow_record: '', pressure_static_window: '' } : {}
-      setParams(withSettings(spec, { ...base, ...own, ...local, ...fromPassport }, project))
+      setParams(withSettings(spec, { ...base, ...own, ...local, ...fromOverview, ...fromPassport }, project))
     })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps

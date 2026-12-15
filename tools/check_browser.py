@@ -246,6 +246,34 @@ def result_export_scenario(page) -> list[str]:
     return []
 
 
+def overview_scenario(page, demo_id: str):
+    """Проверяем обе стороны перехода между задачей и её исходными данными."""
+    page.evaluate("location.hash = '#/overview'")
+    home = page.locator('.project-home')
+    home.wait_for(timeout=6000)
+    home.get_by_role('button', name='Свернуть задачи').click(timeout=3000)
+    home.get_by_role('button', name='Показать задачи').click(timeout=3000)
+    home.get_by_label('Найти задачу').fill('реагирование')
+    home.locator('.home-info a[href="#/response"]').wait_for(timeout=3000)
+    home.locator('.home-switch button').last.click()
+    home.get_by_label('Найти таблицу').fill('база гди')
+    home.locator('.home-info a[href="#/research?view=gdi"]').click(timeout=3000)
+    page.wait_for_url('**/#/research?view=gdi', timeout=3000)
+    page.get_by_role('button', name='+ Новый проект', exact=True).click()
+    page.get_by_label('Название объекта', exact=True).first.fill('Пустой объект')
+    page.locator('.side-new-project-form button[type=submit]').click()
+    home.get_by_role('heading', name='Пустой объект').wait_for(timeout=6000)
+    home.get_by_label('Наличие данных').select_option('missing')
+    home.get_by_label('Найти задачу').fill('реагирование')
+    home.locator('a[href="#/@import/guide/pressure_survey"]').click(timeout=3000)
+    page.locator('.source-guide select').wait_for(timeout=6000)
+    if page.locator('.source-guide select').input_value() != 'pressure_survey':
+        raise AssertionError('Не открылись требования к БД давлений')
+    page.locator('.project-picker select').select_option(demo_id)
+    page.locator('.task-nav a[href="#/overview"]').first.click()
+    home.locator('.home-heading a[href="#/quality"]').wait_for(timeout=6000)
+
+
 def main() -> int:
     from playwright.sync_api import sync_playwright
     allow = []
@@ -270,6 +298,13 @@ def main() -> int:
                         if 'abort' not in str(r.failure).lower() else None)
                 page.on('response', lambda r: log.append(f'HTTP {r.status}: {r.request.method} {r.url}') if r.status >= 400 and r.status != 409 else None)
                 page.goto(BASE + '/', wait_until='networkidle')
+                try:
+                    overview_scenario(page, pid)
+                    print('ОК  обзор объекта и выбор источника', flush=True)
+                except Exception as e:
+                    problems.append(f'overview: {str(e)[:300]}')
+                    print('ОШИБКА обзор объекта', str(e)[:300], flush=True)
+                    page.goto(BASE + '/#/overview', wait_until='networkidle')
                 for m in modules:
                     mid = m['id']
                     t0 = time.monotonic()

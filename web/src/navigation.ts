@@ -1,10 +1,5 @@
 export interface Section { id: string; title: string; group: string; hint?: string; missing?: boolean }
 
-// Сервер объединяет замеры из БД давлений с таблицей реагирования при открытии проекта.
-export function hasSource(tables: Record<string, number>, id: string) {
-  return tables[id] > 0 || (id === 'response' && tables.pressure_survey > 0)
-}
-
 // Только порядок и названия в компактном меню. Состав и доступность определяет реестр проекта.
 const areas = [
   ['Обзор объекта', 'overview'],

@@ -6,7 +6,7 @@ import {
   importApi, type Applied, type Book, type CheckFile, type FileInfo, type FileOptions, type ImportOptions, type IssueSource, type Pending,
   type PressureChoice, type PressureDemo, type PressureInspect, type SheetChoice, type SimpleInspect, type Spec, type Upload,
 } from './api_import'
-import { hasSource } from './navigation'
+import { taskLink, usesImported } from './taskSources'
 import { SourceGuide } from './SourceGuide'
 import { ImportChecklist } from './ImportChecklist'
 import { projectsApi } from './api_projects'
@@ -339,10 +339,7 @@ function TablesImport({ modules, project, options, onProject }: { modules: Modul
   const [gisTable, setGisTable] = useState<Record<string, string>>({})   // тип таблицы «База ГИС», выбранный вручную; пусто — по заголовкам
 
   const imported = message?.imported ?? []
-  const nextModules = modules.filter(m =>
-    m.needs.some(id => imported.includes(id) || (id === 'response' && imported.includes('pressure_survey'))) &&
-    m.needs.every(id => hasSource(project.tables, id)),
-  )
+  const nextModules = imported.length ? modules.filter(m => usesImported(m, project.tables, imported)) : []
   const fineRow = simple?.rows.find(r => r.token + sep + r.sheet === fine)
   const sheetTypes = options.sheet_types
   const rowTypes = options.sheet_types.filter(t => t.value !== 'auto')
@@ -494,7 +491,7 @@ function TablesImport({ modules, project, options, onProject }: { modules: Modul
 
       {nextModules.length > 0 && <nav className="import-next" aria-label="Что открыть после загрузки">
         <strong>Перейти к анализу</strong>
-        {nextModules.map(m => <a key={m.id} href={'#/' + m.id}>{m.title}</a>)}
+        {nextModules.map(m => <a key={m.id} href={taskLink(m, project.tables, imported.find(id => m.optional.includes(id)))}>{m.title}</a>)}
       </nav>}
       {pending && (
         <div className="check-result">

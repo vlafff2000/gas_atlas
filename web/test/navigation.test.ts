@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { hasSource, navigationGroups, taskSearch } from '../src/navigation.ts'
+import { navigationGroups, taskSearch } from '../src/navigation.ts'
 
 const sections = [
   { id: 'response', title: 'Графики реагирования', group: 'Контроль горизонтов' },
@@ -31,10 +31,4 @@ test('Поиск по задаче, старым названиям и пред�
   ]) assert.equal(search(q)[0]?.id, id, q)
   assert.deepEqual(search('  '), sections.filter(s => !s.id.includes('/guide/')))
   assert.deepEqual(taskSearch(sections.slice(1))('реагирование'), [])
-})
-test('Для реагирования достаточно таблицы замеров, кроссплот требует отдельного источника', () => {
-  const tables = { pressure_survey: 12, response: 0 }
-  assert.equal(hasSource(tables, 'response'), true)
-  assert.equal(hasSource(tables, 'pressure_match'), false)
-  assert.equal(hasSource({}, 'response'), false)
 })

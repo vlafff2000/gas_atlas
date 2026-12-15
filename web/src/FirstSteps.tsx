@@ -30,37 +30,41 @@ function Steps({ steps }: { steps: Step[] }) {
 }
 
 /** Проектов ещё нет: шаг 1 — назвать объект и создать проект (или открыть демонстрацию / резервную копию). */
-export function NewProjectSteps({ onDemo, onOpen }:
-  { onDemo: (large?: boolean) => Promise<void>; onOpen: (id: string) => void }) {
+export function NewProjectSteps({ onDemo, onOpen, classic }:
+  { classic: boolean; onDemo: (large?: boolean) => Promise<void>; onOpen: (id: string) => void }) {
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const create = async () => {
     setBusy(true); setError(null)
-    try { onOpen((await projectsApi.create(name)).id); location.hash = '#/@import' }
+    try { onOpen((await projectsApi.create(name)).id); location.hash = classic ? '#/@import' : '#/overview' }
     catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
   const large = () => { setBusy(true); onDemo(true).finally(() => setBusy(false)) }
   return (
     <div className="empty first-run">
       <h1>Начало работы</h1>
-      <p>Четыре шага до первого графика. Проекты общие с версией 5.8.</p>
-      <Steps steps={[
-        { title: 'Создайте проект', text: 'Один проект — один объект (ПХГ): в нём данные, настройки и выгрузки.', done: false },
-        { title: 'Загрузите файлы', text: 'Книги Excel и таблицы CSV: программа сама определит тип и шапку.', done: false },
-        { title: 'Проверьте данные', text: 'Программа найдёт сомнительные значения: Рзаб выше Рпл, скачки дебита, нули, повторы.', done: false },
-        { title: 'Откройте Обзор и разделы', text: 'Производительность, ГДИ, реагирование, кроссплот, поскважинный анализ.', done: false },
-      ]} />
+      <p>Создайте отдельный проект для каждого объекта ПХГ. В нём сохраняются данные, настройки и результаты работы.</p>
       <div className="form-row">
         <label className="field wide">
           <span className="field-label">Название объекта</span>
           <input value={name} maxLength={120} placeholder="Например, Касимовское ПХГ" onChange={e => setName(e.target.value)}
-            onKeyDown={e => { if (e.key === 'Enter' && name.trim()) create() }} />
+            onKeyDown={e => { if (!busy && e.key === 'Enter' && name.trim()) create() }} />
         </label>
         <button type="button" className="primary" disabled={busy || !name.trim()} onClick={create}>Создать проект</button>
       </div>
       {error && <div className="note warning" role="alert">{error}</div>}
-      <p className="muted">Или посмотрите, как всё работает, на синтетических данных:</p>
+      <details className="first-help">
+        <summary>Как получить первый график</summary>
+        <ol>
+          <li>Назовите объект и создайте проект.</li>
+          <li>Откройте «Импорт данных». Для пробы выберите «Реагирование горизонтов» и скачайте пример CSV.</li>
+          <li>Перетащите файл в область загрузки, проверьте строки и сохраните их в проект.</li>
+          <li>В разделе «Перейти к анализу» выберите «Графики реагирования» и укажите скважину.</li>
+        </ol>
+        <a href="#/@help">Все форматы и примеры файлов</a>
+      </details>
+      <p className="muted">Для знакомства с программой можно открыть учебный проект с синтетическими данными.</p>
       <div className="toolbar">
         <button type="button" className="quiet" disabled={busy} onClick={() => onDemo()}>Открыть демонстрационный объект</button>
         <button type="button" className="quiet" disabled={busy} onClick={large} title={LARGE_DEMO_HINT}>
