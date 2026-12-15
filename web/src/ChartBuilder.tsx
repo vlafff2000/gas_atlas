@@ -1,3 +1,4 @@
+import { matchTerms } from './workflow'
 import { PeriodDate } from './PeriodDate'
 import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
@@ -205,9 +206,10 @@ export function ChartBuilder({ project, revision, value, onChange }:
   const rowLabel = (r: BuilderRow) => (isFormula(r) ? r.formula || 'формула' : fieldOf(r.dataset, r.y)?.label ?? r.y)
     + (r.transform && r.transform.op !== 'none' ? ', ' + (TRANSFORMS.find(o => o[0] === r.transform!.op)?.[1] ?? '') + (r.transform.cum ? ', накопленное' : '') + (r.transform.season ? ' за сезон' : '') : '')
 
-  const q = query.trim().toLowerCase()
+  const q = query.trim()
+  const matches = matchTerms(q)
   const tree = (catalog?.categories ?? []).map(c => ({
-    ...c, fields: q ? c.fields.filter(f => (f.label + ' ' + f.dataset_label + ' ' + c.label).toLowerCase().includes(q)) : c.fields,
+    ...c, fields: q ? c.fields.filter(f => matches([f.label, f.dataset_label, f.unit, f.field, c.label].join(' '))) : c.fields,
   })).filter(c => c.fields.length)
   const used = AXES.filter(a => layout.series.some(r => r.axis === a && !r.hidden))
   const autoAxis = (a: AxisName) => [...new Set(layout.series.filter(r => r.axis === a && !r.hidden).map(rowLabel))].join(', ')
@@ -231,30 +233,36 @@ export function ChartBuilder({ project, revision, value, onChange }:
   return (
     <div className="builder-side">
       <section className="builder-tree" aria-label="Поля данных">
-        <h2>Поля</h2>
+        <h2>Поля данных</h2>
+        <div className="field-intent">{!activeRow ? 'Выберите показатель для нового ряда.'
+          : isFormula(activeRow) ? 'Выберите поле, чтобы добавить его в формулу.'
+          : <>Ряд <b>{letter(layout.series.indexOf(activeRow) + 1)}</b> · {axisTitle(activeRow.axis)}<br />
+            Нажмите на поле для замены Y, на X для замены аргумента или на + для добавления ряда.</>}</div>
         <input type="search" placeholder="Найти поле…" value={query} onChange={e => setQuery(e.target.value)} aria-label="Поиск по полям" />
         {error && <div className="note warning">{error}</div>}
         <BuilderModels project={project} notes={catalog?.model_notes ?? []} onChange={() => setReload(n => n + 1)} />
         {!catalog && !error && <p className="muted">Загрузка полей…</p>}
-        {catalog && !catalog.categories.length && <div className="note info">В проекте нет числовых полей. Загрузите данные в разделе импорта.</div>}
+        {catalog && !catalog.categories.length && <div className="note info">В проекте нет числовых полей. <a href="#/@import">Загрузить данные</a></div>}
         {catalog && q && !tree.length && <p className="muted">Ничего не найдено.</p>}
         {tree.map(c => (
           <details key={c.id} open={!!q || c.id === catalog?.categories[0]?.id}>
             <summary>{c.label} <span className="muted">{c.fields.length}</span></summary>
             <ul>
               {c.fields.map(f => (
-                <li key={f.id}>
+                <li key={f.id} className={activeRow && !isFormula(activeRow) && activeRow.dataset === f.dataset && activeRow.y === f.field ? 'field-used' : ''}>
                   <button type="button" className="tree-field" onClick={() => pickY(f)}
-                    title={activeRow ? `Поле Y ряда ${layout.series.indexOf(activeRow) + 1}` : 'Новый ряд с этим полем'}>
+                    title={!activeRow ? 'Новый ряд с этим полем' : isFormula(activeRow) ? 'Вставить в формулу' : 'Заменить Y выбранного ряда'}>
                     <span>{f.label}</span><small>{f.unit ? f.unit + ' · ' : ''}{f.dataset_label}</small>
                   </button>
-                  {activeRow && <button type="button" className="tree-x" onClick={() => pickX(f)} title="Поле X выбранного ряда">X</button>}
+                  {activeRow && <button type="button" className="tree-x" onClick={() => pickX(f)} title="Поле X выбранного ряда" aria-label={'Выбрать для X · ' + f.label}>X</button>}
+                  {activeRow && <button type="button" className="tree-x tree-add" onClick={() => addRow(f)}
+                    title={'Добавить новый ряд на ' + axisTitle(freeAxis())} aria-label={'Добавить ряд · ' + f.label}>+</button>}
                 </li>
               ))}
             </ul>
           </details>
         ))}
-        {catalog && catalog.categories.length > 0 && <p className="muted tree-hint">Щелчок — поле Y выбранного ряда, «X» — его поле X.</p>}
+
       </section>
 
       <section className="builder-rows" aria-label="Ряды графика">
@@ -264,7 +272,12 @@ export function ChartBuilder({ project, revision, value, onChange }:
         {catalog?.wells?.length ? (
           <WellPicker wells={catalog.wells} value={layout.current_well ?? ''} onChange={w => set({ current_well: w })} onSeries={() => setSeriesOpen(true)} />
         ) : null}
-        <h2>Ряды</h2>
+        <h2>Ряды · {layout.series.length}</h2>
+        {layout.series.length > 0 && <div className="axis-summary" aria-label="Состав осей">
+          {used.map(axis => <span key={axis}><b>{axisTitle(axis)}</b> {layout.series.flatMap((r, i) =>
+            !r.hidden && r.axis === axis ? [letter(i + 1)] : []).join(', ')}</span>)}
+          {!used.length && <span>Все ряды скрыты</span>}
+        </div>}
         {layout.series.length > 0 && (
           <div className="builder-tools" role="toolbar" aria-label="Настройка графика">
             <span className="tools-label">Настройка:</span>

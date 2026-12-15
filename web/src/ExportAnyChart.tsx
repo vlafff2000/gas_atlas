@@ -2,6 +2,9 @@
 // Пустое поле — «авто» (как задал модуль): всё, что поменял инженер, главнее.
 // Выбор и настройки каждого графика хранятся в проекте (``settings.export_any``); график без своих настроек берёт вид с экрана.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { transferredChart } from './workflow'
+import { labelOf } from './navigation'
+import { ChartPager, FindResult } from './FindResult'
 import { saveFileWithPicker } from './desktopDownload'
 import { api, defaults, type Chart, type ModuleSpec, type Params, type Project } from './api'
 import { ChartView, colorOf } from './ChartView'
@@ -91,7 +94,10 @@ function Tick({ label, value, onChange }: { label: string; value: boolean; onCha
 }
 
 
-export function ExportAnyChart({ project, onProject }: { project: Project; onProject: (p: Project) => void }) {
+export interface ChartSelection { project: string; module: string; chart: string; params: Params }
+
+export function ExportAnyChart({ project, onProject, initial }: { project: Project; onProject: (p: Project) => void; initial?: ChartSelection }) {
+  const requested = useRef(initial)
   const [specs, setSpecs] = useState<ModuleSpec[]>([])
   const [ready, setReady] = useState<Record<string, AnyModule>>({})
   const [moduleId, setModuleId] = useState('')
@@ -134,10 +140,11 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
   useEffect(() => {
     if (restored.current || !specs.length) return
     restored.current = true
-    const last = storeRef.current.last
+    const last = requested.current ?? storeRef.current.last
     const s = last && specs.find(x => x.id === last.module)
     if (!last || !s) return
-    setModuleId(s.id); setParams({ ...defaults(s), ...last.params }); setChartId(last.chart)
+    setModuleId(s.id); setParams({ ...defaults(s), ...last.params })
+    if (!requested.current) setChartId(last.chart)
   }, [specs])
 
   const spec = specs.find(s => s.id === moduleId)
@@ -154,10 +161,14 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
     for (const c of charts) by.set(c.group || 'Графики', [...(by.get(c.group || 'Графики') ?? []), c])
     return [...by.entries()]
   }, [charts])
+  const available = groups.flatMap(([, items]) => items.filter(s => ready[s.id]?.ready !== false))
+  const listed = chartGroups.flatMap(([, items]) => items)
   const pickModule = (id: string) => {
     restored.current = true
+    requested.current = undefined
     const s = specs.find(x => x.id === id)
-    setExtraFormats([])
+    seq.current++
+    setBusy(null); setError(null); setExtraFormats([])
     setModuleId(id); setChartId(''); setCharts([]); setNote(''); setImage(null)
     setParams(s ? defaults(s) : {})
   }
@@ -171,8 +182,17 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
     const timer = setTimeout(() => {
       anyApi.charts(project.id, moduleId, params).then(r => {
         if (mine !== seq.current) return
-        setCharts(r.charts); setNote(r.note)
-        setChartId(id => r.charts.some(c => c.id === id) ? id : (r.charts[0]?.id ?? ''))
+        setCharts(r.charts)
+        const target = requested.current
+        requested.current = undefined
+        if (target) {
+          const selected = transferredChart(r.charts, target.chart, target.params)
+          setChartId(selected?.id ?? '')
+          setNote(selected ? r.note : 'В этом формате исходный график недоступен. Выберите другой график или измените параметры.')
+        } else {
+          setNote(r.note)
+          setChartId(id => r.charts.some(c => c.id === id) ? id : (r.charts[0]?.id ?? ''))
+        }
       }).catch(e => { if (mine === seq.current) { setCharts([]); setError((e as Error).message) } })
         .finally(() => { if (mine === seq.current) setBusy(null) })
     }, 400)
@@ -433,17 +453,22 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
               ))}
             </select>
           </label>
+          <FindResult label="Найти раздел" items={available.map(m => ({ title: m.title, kind: m.group, keywords: labelOf(m) }))}
+            onPick={i => { if (available[i].id !== moduleId) pickModule(available[i].id) }} />
+          {moduleId && (spec || chart) && <button type="button" className="quiet" onClick={() => {
+            setFmtElement(spec ? 'options:data' : 'chart'); setFmtOpen(true)
+          }}>Формат…</button>}
         </Box>
       </div>
-      {moduleId && (spec || chart) && <div className="toolbar"><button type="button" onClick={() => {
-        setFmtElement(chart ? 'chart' : 'options:data'); setFmtOpen(true)
-      }}>Формат…</button></div>}
+      {spec && !charts.length && !!(note || error) && !fmtOpen && <ParamBar key={spec.id} spec={spec} project={project.id} panel={0} values={params} onChange={setParams} />}
+
       {charts.length > 0 && (
         <div className="param-bar flat">
           <Box title="График">
             <label className="field wide">
               <span className="field-label">Все графики раздела ({charts.length})</span>
               <select value={chartId} onChange={e => setChartId(e.target.value)}>
+                {!chartId && <option value="">Выберите график</option>}
                 {chartGroups.map(([group, items]) => (
                   <optgroup key={group} label={group}>
                     {items.map(c => <option key={c.id} value={c.id}>{c.title || c.id}{c.table ? ' · с таблицей' : ''}</option>)}
@@ -451,6 +476,8 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
                 ))}
               </select>
             </label>
+            <ChartPager items={listed.map(c => ({ title: c.title || c.id, kind: c.group || 'График' }))}
+              index={listed.findIndex(c => c.id === chartId)} select={i => setChartId(listed[i].id)} />
           </Box>
         </div>
       )}
@@ -459,6 +486,7 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
         <div className="note info pulse">Считаю список графиков раздела: на больших данных это может занять минуту. Готовые расчёты запоминаются, повторный выбор будет быстрее.{' '}
           <button type="button" onClick={() => { seq.current++; setBusy(null); setCharts([]); setNote('Расчёт списка отменён. Измените параметры или выберите раздел заново.') }}>Отменить</button></div>
       )}
+      {moduleId && !busy && !chart && charts.length > 0 && note && <div className="note info">{note}</div>}
       {moduleId && !busy && charts.length === 0 && !error && <div className="note info">{note || 'Графиков нет.'}</div>}
 
       {chart && (
@@ -472,12 +500,18 @@ export function ExportAnyChart({ project, onProject }: { project: Project; onPro
                       format={{ doc, onDoc, label: 'этот график', open: element => {
                         setFmtElement(element); setFmtOpen(true)
                       } }}
-                      onDownload={async () => { throw new Error('Файл создаётся кнопкой «Скачать» ниже.') }} />
+                      />
                   : <p className="pulse">Построение графика…</p>}
               </div>
             </section>
           )}
           <div className="toolbar">
+            <label className="inline-field">Формат файла
+              <select value={format} onChange={e => setField('format', e.target.value)}>
+                {FORMATS.map(([id, label]) => <option key={String(id)} value={String(id)}>{label}</option>)}
+              </select>
+            </label>
+            {!!extraFormats.filter(f => f !== format).length && <span className="muted">Также {extraFormats.filter(f => f !== format).join(', ').toUpperCase()}</span>}
             <span className="spacer" />
             {busy === 'preview' && <span className="pulse">Обновление предпросмотра…</span>}
             {busy === 'download' && <span className="pulse">Подготовка файла…</span>}

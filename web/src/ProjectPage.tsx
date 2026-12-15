@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { pickLocalFiles } from './FilePicker'
 import { api, LARGE_DEMO_HINT, type Project } from './api'
 import { bytes, projectsApi, saveLink, type DataVersion, type ProjectDetails, type RestorePreview } from './api_projects'
+import type { ChartSelection } from './ExportAnyChart'
 import { ExportPage } from './ExportPage'
 import { SettingsPage } from './SettingsPage'
 import { formatDate } from './format'
@@ -15,8 +16,8 @@ export interface PageProps {
   onOpen: (id: string) => void           // открыть другой (новый, копию, восстановленный) проект
 }
 
-export function ProjectPages({ page, ...props }: PageProps & { page: string }) {
-  if (page === '@export') return <ExportPage key={props.project.id} {...props} />
+export function ProjectPages({ page, initialChart, ...props }: PageProps & { page: string; initialChart?: ChartSelection }) {
+  if (page === '@export') return <ExportPage key={props.project.id} initialChart={initialChart} {...props} />
   if (page === '@pack') return <ExportPage key={props.project.id} {...props} view="pack" />
   if (page === '@ggh') return <ExportPage key={props.project.id} {...props} view="ggh" />
   if (page === '@settings') return <SettingsPage key={props.project.id} {...props} />

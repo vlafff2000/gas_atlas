@@ -1,8 +1,11 @@
+import type { ChartSelection } from './ExportAnyChart'
 import { studyGroup, studySpaces } from './studySpaces'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { UndoButtons, useUndo, useUndoValue } from './useUndo'
 import { swapEntry } from './undoStack'
 import { scrollRestore } from './scrollMemory'
+import { FindResult } from './FindResult'
+import { pageOf } from './workflow'
 import { LazyMount } from './LazyMount'
 import { isHelpKey } from './shortcuts'
 import { ShortcutsHelp } from './ShortcutsHelp'
@@ -52,6 +55,8 @@ const remembered = {
   set: (key: string, value: unknown) => { try { localStorage.setItem('atlas:' + key, JSON.stringify(value)) } catch { /* без памяти */ } },
 }
 
+type OpenExport = (selection: ChartSelection) => void
+
 type Status = { kind: 'idle' } | { kind: 'running' } | { kind: 'error'; message: string; missing: boolean; code?: number } | { kind: 'done' }
 
 export function App() {
@@ -61,6 +66,12 @@ export function App() {
   const [projectId, setProjectId] = useState<string | null>(remembered.get('project', null))
   const [moduleId, setModuleId] = useState<string | null>(location.hash.slice(2).split('?')[0] || remembered.get('module', null))
 
+  const transfer = useRef<ChartSelection | null>(null)
+  const openExport: OpenExport = selection => {
+    transfer.current = selection
+    location.hash = '#/@export'
+  }
+  useEffect(() => { transfer.current = null }, [projectId])
   useShared('project', projectId, setProjectId)
   const loadProjects = useCallback(() => api.projects().then(setProjects), [])
   useEffect(() => {
@@ -81,7 +92,11 @@ export function App() {
     if (location.hash.split('?')[0] !== '#/' + spec.id) history.replaceState(null, '', '#/' + spec.id)
   }, [spec, page])
   useEffect(() => {
-    const onHash = () => setModuleId(location.hash.slice(2).split('?')[0])
+    const onHash = () => {
+      const next = location.hash.slice(2).split('?')[0]
+      if (next !== '@export') transfer.current = null
+      setModuleId(next)
+    }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
@@ -253,7 +268,7 @@ export function App() {
         ) : page === '@passport' && project ? (
           <PassportPage key={project.id} project={project} onProject={updateProject} />
         ) : page && project && projects ? (
-          <ProjectPages page={page} project={project} projects={projects} onProject={updateProject} onOpen={openProject} />
+          <ProjectPages page={page} initialChart={transfer.current?.project === project.id ? transfer.current : undefined} project={project} projects={projects} onProject={updateProject} onOpen={openProject} />
         ) : spec && project && spec.id === 'overview' && !hasData(project) && !project.demo ? (
           <EmptyProjectSteps project={project} />
         ) : spec && project ? (
@@ -265,7 +280,7 @@ export function App() {
                   title={t.ready ? t.title : t.title + ' · требуется импорт данных'}>{t.label}{!t.ready && ' · нет данных'}</a>)}
               </nav>}
             </header>}
-            <ModuleView key={spec.id + project.id} spec={spec} project={project} onProject={updateProject} />
+            <ModuleView key={spec.id + project.id} openExport={openExport} spec={spec} project={project} onProject={updateProject} />
           </>
         ) : (
           <p className="muted loading-line">Загрузка…</p>
@@ -313,7 +328,7 @@ function withSettings(spec: ModuleSpec, params: Params, project: Project): Param
 
 const PAGE_SIZES = [1, 2, 4, 6, 10, 20]
 
-function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: Project; onProject: (p: Project) => void }) {
+function ModuleView({ spec, project, onProject, openExport }: { openExport: OpenExport; spec: ModuleSpec; project: Project; onProject: (p: Project) => void }) {
   const [two, setTwo] = useState<boolean>(spec.panels > 1 && remembered.get(`two:${spec.id}`, false))
   const toggleTwo = (on: boolean) => { setTwo(on); remembered.set(`two:${spec.id}`, on) }
   return (
@@ -333,7 +348,7 @@ function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: P
       <ModuleSources spec={spec} project={project} />
       <div className={'panels' + (two ? ' two' : '')}>
         {Array.from({ length: two ? 2 : 1 }, (_, i) => (
-          <ModulePanel key={i} panel={i} labelled={two} spec={spec} project={project} onProject={onProject} />
+          <ModulePanel key={i} panel={i} openExport={openExport} labelled={two} spec={spec} project={project} onProject={onProject} />
         ))}
       </div>
     </>
@@ -363,8 +378,8 @@ function ChartKinds({ spec, values, onChange }: { spec: ModuleSpec; values: Para
   )
 }
 
-function ModulePanel({ spec, project, onProject, panel, labelled }:
-  { spec: ModuleSpec; project: Project; onProject: (p: Project) => void; panel: number; labelled: boolean }) {
+function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
+  { openExport: OpenExport; spec: ModuleSpec; project: Project; onProject: (p: Project) => void; panel: number; labelled: boolean }) {
   // «Показать на карте»: адрес Карт ГСП из настроек сервера и скважины проекта (кнопка только для скважин проекта)
   const [mapsUrl, setMapsUrl] = useState('')
   const [wells, setWells] = useState<Set<string>>(new Set())
@@ -394,6 +409,16 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const [page, setPage] = useState(1)
   const builder = spec.id === 'builder'      // конструктор графиков: свой макет слева вместо панели параметров
   const output = useRef<HTMLDivElement>(null)
+  const resultItems = useMemo(() => result ? [
+    ...result.charts.map(c => ({ title: c.title || c.id, kind: 'График',
+      keywords: [...new Set(c.series.map(s => s.name))].join(' ') })),
+    ...result.tables.map(t => ({ title: t.title || t.id, kind: 'Таблица', hint: t.count.toLocaleString('ru-RU') + ' строк' })),
+  ] : [], [result])
+  const exportable = useMemo(() => result?.charts.filter(c => !c.figure) ?? [], [result])
+  const computed = useRef<Params | null>(null)
+  const grid = useRef<HTMLDivElement>(null)
+  const tables = useRef<HTMLDivElement>(null)
+  const selectTable = useRef<((id: string) => void) | null>(null)
   const [display, setDisplay] = useState<'charts' | 'tables' | 'both'>('both')
   const canSwitch = !!(result?.charts.length && result.tables.length) && !builder
   const mode = canSwitch && !stagePick ? display : 'both'
@@ -435,7 +460,11 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
     const ctrl = new AbortController(); controller.current = ctrl
     setStatus({ kind: 'running' })
     api.run(spec.id, project.id, values, ctrl.signal, thin)
-      .then(r => { setResult(r); setStatus({ kind: 'done' }) })
+      .then(r => {
+        if (ctrl.signal.aborted) return
+        computed.current = values
+        setResult(r); setStatus({ kind: 'done' })
+      })
       .catch(e => {
         if ((e as Error).name === 'AbortError') return
         const err = e as ApiError
@@ -655,6 +684,29 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
 
   const changed = hasAuto || JSON.stringify(params) !== JSON.stringify(withSettings(spec, defaults(spec), project))
   const selectable = !!result?.charts.some(c => c.series.some(s => s.ids))
+  const sendChart = (i: number) => {
+    const chart = exportable[i]
+    if (computed.current && chart) openExport({ project: project.id, module: spec.id, chart: chart.id, params: computed.current })
+  }
+  const jump = (index: number) => {
+    if (!result) return
+    const table = result.tables[index - result.charts.length]
+    if (table) {
+      if (mode === 'charts') setDisplay('tables')
+      selectTable.current?.(table.id)
+    } else {
+      if (mode === 'tables') setDisplay('charts')
+      setPage(pageOf(index, pageSize))
+    }
+    requestAnimationFrame(() => {
+      const target = table ? tables.current : grid.current?.children[index % pageSize]
+      if (target instanceof HTMLElement) {
+        target.scrollIntoView({ block: 'start' })
+        target.tabIndex = -1
+        target.focus({ preventScroll: true })
+      }
+    })
+  }
   const pages = Math.max(1, Math.ceil((result?.charts.length ?? 0) / pageSize))
   const shown = result?.charts.slice((Math.min(page, pages) - 1) * pageSize, Math.min(page, pages) * pageSize) ?? []
 
@@ -665,6 +717,9 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
         {spec.group === studyGroup && <details className="study-hint"><summary>О разделе</summary>{spec.description}</details>}
         {!!(result?.charts.length || result?.tables.length) && <button type="button" className="quiet small"
           onClick={() => output.current?.scrollIntoView({ block: 'start' })}>К результатам ↓</button>}
+        {result && result.charts.length + result.tables.length > 1 && <FindResult
+          label="Найти график или таблицу" disabled={!!stagePick || status.kind === 'running'} onPick={jump}
+          items={resultItems} />}
         <span className="spacer" />
         {groupNames.length > 1 && <GroupColorsButton groups={groupNames} onChange={() => params && run(params)} />}
         {status.kind === 'running' && <span className="pulse">Считаю…</span>}
@@ -695,13 +750,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       {research && (params.view === 'trace' || params.view === 'pressure_trace' || (params.view === 'gdi' && params.variant === 'trace')) &&
         <GasPassport key={project.id} project={project.id} apply={gas_gravity => changeParams({ ...params, gas_gravity, trace_convert: true })} />}
       {/* ключ с ревизией: после смены групп списки «Скважины» берутся заново; фильтр скважин — часть параметров этой вкладки */}
-      {builder
-        ? <WellFilter project={project.id} revision={project.revision} value={params.well_filter as WellFilterValue | null}
-            onChange={v => changeParams({ ...params, well_filter: v })} />
-        : <ParamBar key={`${resets}:${project.revision}`} spec={spec} project={project.id} panel={panel} values={params} revision={project.revision}
+      {!builder && <ParamBar key={`${resets}:${project.revision}`} spec={spec} project={project.id} panel={panel} values={params} revision={project.revision}
             onChange={changeParams} />}
 
       <div className="toolbar">
+        {builder && <WellFilter project={project.id} revision={project.revision} value={params.well_filter as WellFilterValue | null}
+          onChange={v => changeParams({ ...params, well_filter: v })} />}
         {research && params.view === 'gdi' && !!params.well && <a className="study-link"
           href={'#/gdi?well=' + encodeURIComponent(String(params.well))}>Сравнить ГДИ скв. {String(params.well)} →</a>}
         {['gdi', 'gdi_trend'].includes(spec.id) && Array.isArray(params.wells) && params.wells.length === 1 &&
@@ -761,8 +815,12 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
             Отчёт фонда XLSX
           </button>
         )}
+        {status.kind === 'done' && result && exportable.length > 0 && (exportable.length === 1
+          ? <button className="quiet" type="button" onClick={() => sendChart(0)}>В экспорт графика</button>
+          : <FindResult label="В экспорт графика" items={resultItems.filter((_, i) => result.charts[i] && !result.charts[i].figure)}
+              onPick={sendChart} />)}
         {result && result.tables.length > 0 && (
-          <button type="button" className="quiet" onClick={() => api.exportTables(spec.id, project.id, params).catch(e => setToast({ text: (e as Error).message, undo: false }))}>
+          <button type="button" className="quiet" onClick={() => api.exportTables(spec.id, project.id, params, undefined, 'xlsx', undefined, result.revision).catch(e => setToast({ text: (e as Error).message, undo: false }))}>
             Все таблицы XLSX
           </button>
         )}
@@ -885,7 +943,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                   </select>
                 </label>
               )}
-              <div className={'chart-grid' + (columns ? ' fixed-cols' : '')} style={columns ? ({ '--cols': columns } as React.CSSProperties) : undefined}>
+              <div ref={grid} className={'chart-grid' + (columns ? ' fixed-cols' : '')} style={columns ? ({ '--cols': columns } as React.CSSProperties) : undefined}>
                 {shown.map(c => c.figure ? (
                   <FigureView key={c.id} chart={c} module={spec.id} />
                 ) : c.strips ? (
@@ -922,8 +980,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
               )}
             </div>
           )}
-          <div className="result-tables" hidden={mode === 'charts' || !result.tables.length}>
-          <TableDock tables={result.tables} scope={spec.id} render={t => (
+          <div ref={tables} className="result-tables" hidden={mode === 'charts' || !result.tables.length}>
+          <TableDock selectRef={selectTable} tables={result.tables} scope={spec.id} render={t => (
             <TableView key={t.id} table={t} mapLink={mapLink} docked
               selectedRowId={research && t.id === 'points' ? researchPoint : undefined}
               rowHint={research ? 'Выбрать исследование или режим' : undefined}

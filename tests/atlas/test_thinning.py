@@ -18,6 +18,10 @@ from atlas.projects import Projects
 N = 9000        # точек на скважину: больше лимита серии, но тест остаётся быстрым
 
 
+# В графике одна отметка разрыва на паузу в 60 суток. Все измерения давления остаются.
+LEVEL_SIZE = N - 60 + 1
+
+
 def response_frame():
     rng = np.random.default_rng(7)
     parts = []
@@ -38,12 +42,14 @@ def response_frame():
 def env(tmp_path_factory):
     projects = Projects(tmp_path_factory.mktemp('thin'))
     pid = projects.store.create('Большое реагирование')
-    projects.store.commit(pid, frames={'response': response_frame()}, action='Загрузка')
+    # Искусственные экстремумы проверяют М4, автоматическую отбраковку проверяем отдельно.
+    settings = {**projects.store.manifest(pid)['settings'], 'response_auto_outliers': False}
+    projects.store.commit(pid, frames={'response': response_frame()}, settings=settings, action='Загрузка')
     return TestClient(create_app(projects)), pid, projects
 
 
 WELLS = ['11', '12', '13', '14']
-PARAMS = {'wells': WELLS, 'view': 'separate', 'split': 'all'}
+PARAMS = {'wells': WELLS, 'view': 'separate', 'split': 'all', 'gap_days': 30}
 
 
 def run(client, pid, params=PARAMS):
@@ -107,14 +113,14 @@ def test_screen_is_thinned_but_keeps_peaks_dips_and_totals(env):
     assert len(chart['series']) == len(WELLS)
     for series, well in zip(chart['series'], WELLS):
         full = raw[well]
-        assert series['total'] == N and len(series['x']) < N // 2          # прорежено и помечено
+        assert series['total'] == LEVEL_SIZE and len(series['x']) < N // 2          # прорежено и помечено
         y = np.array([np.nan if v is None else v for v in series['y']])
         assert np.nanmin(y) == full.level.min() and np.nanmax(y) == full.level.max()    # пик и провал на месте
         assert series['x'][0] == full.date.iloc[0].date().isoformat()
         assert series['x'][-1] == full.date.iloc[-1].date().isoformat()
         assert any(v is None for v in series['y'])                          # разрыв не заполнен
         # каждая отданная точка — настоящий замер, значения не усреднялись
-        shown = pd.DataFrame({'date': pd.to_datetime(series['x']), 'y': y}).dropna()
+        shown = pd.DataFrame({'date': pd.to_datetime(series['x'], format='ISO8601'), 'y': y}).dropna()
         merged = shown.merge(full[['date', 'level']], on='date')
         assert len(merged) == len(shown) and np.allclose(merged.y, merged.level)
         assert len(series['ids']) == len(series['x']) == len(series['labels'])
@@ -125,8 +131,13 @@ def test_thin_off_sends_every_point(env):
     client, pid, _ = env
     r = client.post('/api/modules/response/run', json={'project': pid, 'params': PARAMS, 'thin': False})
     assert r.status_code == 200, r.text
-    for series in level_chart(r.json())['series']:
-        assert series['total'] == len(series['x']) == N
+    for index, series in enumerate(level_chart(r.json())['series']):
+        assert series['total'] == len(series['x']) == LEVEL_SIZE
+        assert series['y'].count(None) == 1
+        raw = raw_series()[WELLS[index]].dropna(subset=['level'])
+        points = [(x, y) for x, y in zip(series['x'], series['y']) if y is not None]
+        assert [x for x, _ in points] == raw.date.dt.strftime('%Y-%m-%d').tolist()
+        np.testing.assert_allclose([y for _, y in points], raw.level)
 
 
 def test_result_keeps_every_point(env):
@@ -137,10 +148,10 @@ def test_result_keeps_every_point(env):
     result = registry.get('response').run(data, registry.get('response').spec.coerce(PARAMS))
     sizes = [len(s.x) for c in result.charts for s in c.series if c.id.endswith('-level')]
     before = result.to_json()
-    assert sizes == [N] * len(WELLS)
+    assert sizes == [LEVEL_SIZE] * len(WELLS)
     result.to_json(thin=False)
     assert [len(s.x) for c in result.charts for s in c.series if c.id.endswith('-level')] == sizes
-    assert before['charts'][0]['series'][0]['total'] == N
+    assert before['charts'][0]['series'][0]['total'] == LEVEL_SIZE
 
 
 # ---------- увеличение: полное разрешение окна ----------
@@ -187,7 +198,7 @@ def test_window_ids_match_raw_point_ids(env):
 def test_raw_window_over_whole_chart_when_small_enough(env):
     client, pid, _ = env
     series = window(client, pid, '2000-01-01', '2100-01-01', raw=True)
-    assert [len(series[str(i)]['x']) for i in range(len(WELLS))] == [N] * len(WELLS)
+    assert [len(series[str(i)]['x']) for i in range(len(WELLS))] == [LEVEL_SIZE] * len(WELLS)
     thin = window(client, pid, '2000-01-01', '2100-01-01', raw=False)
     assert all(len(thin[str(i)]['x']) < N for i in range(len(WELLS)))
 
@@ -212,7 +223,7 @@ def test_chart_export_uses_all_points(env, monkeypatch):
     r = client.post('/api/modules/response/export', json={'project': pid, 'params': PARAMS, 'target': 'chart',
                                                            'id': 'response-all-Все выбранные-level', 'format': 'png'})
     assert r.status_code == 200
-    assert seen['sizes'] == [N] * len(WELLS)
+    assert seen['sizes'] == [LEVEL_SIZE] * len(WELLS)
 
 
 def test_real_svg_export_contains_every_point(env):
@@ -271,9 +282,10 @@ def test_excluding_a_point_from_thinned_view_hits_the_raw_point(env, tmp_path):
         assert len(hit) == 1 and target.startswith(hit['_point_id'].iloc[0])
         after = run(client, pid)
         first = level_chart(after)['series'][0]
-        assert first['total'] == N and sum(s['total'] for s in level_chart(after)['series']) == total
+        assert first['total'] == LEVEL_SIZE - 1 and sum(s['total'] for s in level_chart(after)['series']) == total - 1
         again = window(client, pid, '2020-05-01', '2020-05-10')['0']
-        assert again['y'][again['x'].index(day.date().isoformat())] is None     # исключённая точка — разрыв, остальные на месте
+        assert day.date().isoformat() not in again['x']  # 2 суток < 30, соседи соединены
+        assert again['ids'] == [point for point in series['ids'] if point != target]
         assert sum(v is not None for v in again['y']) == sum(v is not None for v in series['y']) - 1
     finally:
         client.post(f'/api/projects/{pid}/exclusions', json={'dataset': 'response', 'add': [], 'remove': [target], 'reason': ''})

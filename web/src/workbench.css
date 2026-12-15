@@ -14,7 +14,7 @@
 .task-mode .side-menu { margin: 0; border: 0; padding-block: 4px; }
 .sidebar .task-nav {
   flex: 1 1 auto; min-height: 205px; display: flex; flex-direction: column; gap: 3px; padding: 8px 0;
-  border-block: 1px solid #284353; overflow: auto; scrollbar-width: thin; scrollbar-color: #537183 transparent;
+  border-block: 1px solid #284353; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #537183 transparent;
 }
 .sidebar .task-group {
   border: 0; background: none; display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px;
@@ -92,7 +92,7 @@
 .result-mode.segmented button[aria-pressed=true] { background: var(--accent-strong); color: white; }
 :root[data-theme='dark'] .result-mode.segmented button[aria-pressed=true] { background: var(--accent-soft); color: var(--ink); }
 .table-format { border-block: 1px solid var(--line); padding: 10px 12px; display: grid; gap: 10px; background: var(--head-bg); }
-.column-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 5px 10px; max-height: 180px; overflow: auto; }
+.column-options { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(210px,100%),1fr)); gap: 5px 10px; max-height: 180px; overflow: auto; overscroll-behavior: contain; }
 .column-options label { overflow-wrap: anywhere; cursor: pointer; font-size: 14px; }
 .column-options input { accent-color: var(--accent-strong); }
 .sidebar svg.atlas-symbol { width: 31px; height: 27px; color: #e6faf7; }
@@ -122,3 +122,83 @@
 .menu-path { display: block; color: var(--muted); font-weight: normal; }
 .import-next { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .import-next a { color: var(--accent-strong); }
+
+/* Поиск в панели и в полном результате, в том числе за пределами текущей страницы. */
+.param-section[hidden] { display: none; }
+.param-search, .chart-pager, .export-summary, .axis-summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 7px 12px; font-size: 14px;
+}
+.param-search { padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); }
+.param-search input { width: min(300px,100%); }
+button.find-result { display: inline-flex; gap: 7px; align-items: center; }
+.find-result svg { width: 15px; height: 15px; stroke: currentColor; fill: none; }
+dialog.result-finder {
+  margin: auto; width: min(660px,92vw); max-height: 84vh; padding: 16px;
+  color: var(--ink); background: var(--surface); border-radius: 6px; border: 1px solid var(--line-strong);
+  box-shadow: 0 16px 70px #00182538; overflow: auto; overscroll-behavior: contain;
+}
+.result-finder::backdrop { background: rgb(5 26 40 / 42%); }
+.result-finder h2 { font-size: 18px; }
+.result-finder input { width: 100%; margin-block: 12px 8px; }
+.result-finder p { font-size: 14px; margin-bottom: 6px; }
+.find-list { max-height: 52vh; overflow: auto; overscroll-behavior: contain; }
+.find-list button {
+  display: grid; width: 100%; grid-template-columns: minmax(80px, 23%) 1fr auto; text-align: left;
+  align-items: baseline; gap: 8px; padding: 10px 6px; cursor: pointer; background: none;
+  border: none; border-top: 1px solid var(--line); border-radius: 0; white-space: normal; overflow-wrap: anywhere;
+}
+.find-list b { color: var(--ink); font-size: 15px; font-weight: normal; }
+.find-list span, .find-list small { color: var(--muted); font-size: 13px; }
+.find-list button:is(:hover,:focus-visible) { background: var(--accent-soft); outline-offset: -2px; }
+.chart-grid > *, .result-tables, .preview-area { scroll-margin-block-start: 14px; }
+.chart-grid > :focus-visible, .result-tables:focus-visible { outline: 2px solid var(--accent); }
+.task-mode .chart-grid:not(.fixed-cols) { grid-template-columns: repeat(auto-fit, minmax(min(520px,100%), 1fr)); }
+
+/* Конструктор. До создания первого ряда место графика занимают готовые варианты. */
+.tree-add { font-weight: bold; color: var(--accent-strong); font-size: 17px; }
+.field-intent { color: var(--muted); font-size: 13px; }
+.field-used .tree-field { background: var(--accent-soft); border-color: var(--accent); }
+.builder-tree .tree-field { white-space: normal; overflow-wrap: anywhere; }
+.builder-tree .tree-field small { min-width: 0; }
+.axis-summary span { border-left: 2px solid var(--accent); padding-inline: 8px; background: var(--head-bg); }
+.axis-summary b { color: var(--accent-strong); margin-right: 5px; }
+.builder-side { min-width: 0; }
+.builder-tree { min-width: 0; }
+.task-mode .recipe-steps { padding-left: 0; }
+.task-mode .recipe { padding: 10px 12px; gap: 5px; white-space: normal; }
+.task-mode .recipe:disabled { opacity: 1; background: var(--surface); color: var(--muted); cursor: default; border-style: dashed; }
+.task-mode .recipe:disabled b { font-weight: normal; }
+.task-mode .builder-layout:has(.recipe-steps) { grid-template-columns: minmax(0,1fr); }
+.task-mode .builder-side:has(.recipe-steps) .recipe-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(260px,100%),1fr)); gap: 8px; }
+@media (min-width: 1080px) {
+  .task-mode .builder-layout:has(.recipe-steps) .builder-side { grid-template-columns: minmax(235px,26%) minmax(0,1fr); }
+  .task-mode .builder-layout:has(.recipe-steps) .builder-tree { max-height: calc(100vh - 60px); position: sticky; }
+  .task-mode .builder-layout:not(:has(.recipe-steps)) .builder-chart { position: sticky; top: 8px; }
+}
+@media (max-width: 1079px) {
+  .task-mode .builder-layout { grid-template-columns: minmax(0,1fr); }
+}
+
+/* Выбор состава пакета отделён от переключения вкладок. */
+.export-branches { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+.export-branches .tabs { flex-wrap: wrap; padding: 4px; }
+.export-branches .tabs button { white-space: normal; text-align: left; }
+.export-summary { margin: 0; padding: 8px 12px; background: var(--head-bg); color: var(--muted); }
+.export-summary span { flex: 1 1 180px; }
+.export-summary strong { color: var(--ink); }
+.export-actions { border-block: 1px solid var(--line); padding-block: 10px; }
+.chart-pager { margin-block: 6px; gap: 6px; font-variant-numeric: tabular-nums; }
+.chart-pager span { text-align: center; min-width: 70px; }
+.chart-pager button[title] { font-size: 17px; padding: 1px 10px; }
+.preview-area .inline-field { max-width: 100%; flex-wrap: wrap; }
+.preview-area select { max-width: 100%; min-width: 0; }
+.download-hint { font-size: 13px; color: var(--muted); max-width: 240px; white-space: normal; }
+@media print {
+  .find-result, .param-search, .chart-pager, .export-branches, .export-actions { display: none !important; }
+  .task-mode .builder-layout .builder-chart { position: static; }
+}
+.export-scope { padding: 6px 12px; background: var(--surface); border: 1px solid var(--line); }
+.export-scope .quiet { color: var(--accent-strong); font-weight: bold; }
+.export-output { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; font-size: 14px; color: var(--muted); }
+.export-output strong { color: var(--ink); }
+.export-output span:last-child { margin-left: auto; }

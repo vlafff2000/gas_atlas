@@ -54,7 +54,7 @@ def test_metrics_and_composition_match_58(env, tmp_path):
     assert [pd.Timestamp(r['start']) for r in got] == [pd.Timestamp(r['start']) for r in expected_parts]
     assert [pd.Timestamp(r['end']) for r in got] == [pd.Timestamp(r['end']) for r in expected_parts]
     texts = ' '.join(n['text'] for n in body['notes'])
-    assert 'ДЕМОНСТРАЦИОННЫЕ ДАННЫЕ' in texts and 'перевернутой осью' in texts and '«Объект»' in texts
+    assert 'ДЕМОНСТРАЦИОННЫЕ ДАННЫЕ' in texts and 'уровень жидкости расположен ниже нуля' in texts and '«Объект»' in texts
 
 
 def test_history_rows_and_gdi_calcs(env):

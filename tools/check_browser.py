@@ -224,6 +224,28 @@ def _stage_scenario(page, pid: str) -> list[str]:
     return out
 
 
+def result_export_scenario(page) -> list[str]:
+    """Поиск должен открыть график с другой страницы и передать его в «Любой график»."""
+    page.evaluate("location.hash = '#/response'")
+    page.locator('.pager select').first.select_option('1', timeout=PAGE_TIMEOUT_MS)
+    page.get_by_role('button', name='Таблицы', exact=True).first.click()
+
+    def choose(action):
+        page.get_by_role('button', name=action, exact=True).first.click()
+        finder = page.locator('dialog.result-finder[open]')
+        finder.locator('input').fill('Окский давление')
+        finder.locator('input').press('Enter')
+
+    choose('Найти график или таблицу')
+    page.locator('.chart-grid figure').filter(has_text='Окский · давление').first.wait_for(timeout=PAGE_TIMEOUT_MS)
+    choose('В экспорт графика')
+    page.locator('.stage').first.wait_for(timeout=PAGE_TIMEOUT_MS)
+    selected = page.locator('main select option:checked').all_text_contents()
+    if not any('Окский · давление' in value for value in selected):
+        return [f'При переходе в экспорт открылся другой график. Выбрано {selected}']
+    return []
+
+
 def main() -> int:
     from playwright.sync_api import sync_playwright
     allow = []
@@ -304,6 +326,14 @@ def main() -> int:
                 for l in bad:
                     print('     ', l[:300])
                     problems.append(f'heat: {l[:300]}')
+                try:
+                    bad = result_export_scenario(page)
+                except Exception as e:
+                    bad = [f'{type(e).__name__}: {str(e)[:250]}']
+                print(f'{"ОК " if not bad else "ОШИБКА"} {"из расчёта в экспорт":<22}', flush=True)
+                for l in bad:
+                    print('     ', l[:300])
+                    problems.append(f'result-export: {l[:300]}')
                 browser.close()
         finally:
             proc.terminate()
