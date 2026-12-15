@@ -9,6 +9,7 @@ import { WellStepper } from './WellStepper'
 import { wellPresets } from './api_wells'
 import { openFilePicker } from './FilePicker'
 import { paramsCollapsed, usePref } from './chartPrefs'
+import { classicMenu } from './menuPrefs'
 import { formatDate } from './format'
 import { WellFilter, filterSummary } from './WellFilter'
 import type { WellFilter as Filter } from './api_wells'
@@ -81,7 +82,8 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
   const [dynamic, setDynamic] = useState<Record<string, string[] | undefined>>({})
   // параметр с requires_dataset показываем, только если набор данных есть в проекте (проверяем тем же списком значений)
   const [hasData, setHasData] = useState<Record<string, boolean>>({})
-  const collapsed = usePref(paramsCollapsed)
+  const classic = usePref(classicMenu)
+  const collapsed = usePref(paramsCollapsed) ?? (!classic && ['response', 'production', 'gdi', 'seasonal', 'seasonal_groups'].includes(spec.id))
   const latest = useRef(values)
   latest.current = values
   const filterKey = JSON.stringify(values.well_filter ?? null)      // у другой вкладки — другой фильтр и другие списки
@@ -124,7 +126,7 @@ export function ParamBar({ spec, project, panel, values, onChange, revision = 0 
   return (
     <div className={'param-bar' + (collapsed ? ' collapsed' : '')}>
       <button type="button" className="param-summary" aria-expanded={!collapsed} onClick={() => paramsCollapsed.set(!collapsed)}
-        title={collapsed ? 'Показать параметры' : 'Свернуть параметры в одну строку'}>
+        title={collapsed ? 'Изменить параметры · ' + summary.join(' · ') : 'Свернуть параметры в одну строку'}>
         <Icon name={collapsed ? 'chevron-right' : 'chevron-down'} />
         <span className="param-summary-label">Параметры</span>
         {collapsed && <span className="param-summary-text">{summary.join(' · ')}</span>}

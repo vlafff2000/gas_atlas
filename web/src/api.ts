@@ -71,7 +71,9 @@ export interface TableAction {
   target: 'groups' | 'object-categories' | 'well-categories' | 'gis-comments' | 'wf-status'   // куда уходят назначения: группы скважин, категории объектов кроссплота или ручные категории скважин фонда
 }
 export type Assignments = Record<string, Record<string, string>>
+export interface TableViewOptions { columns: string[]; decimals: number | null }
 export interface Table {
+  hasFormulas?: boolean
   id: string; title: string; columns: Column[]; rows: Cell[][]; count: number
   note: string; collapsed: boolean; action: TableAction | null
   header?: [string, number][][]   // объединённая шапка над подписями колонок: (подпись, пролёт)
@@ -345,8 +347,8 @@ export const api = {
     download('/api/modules/withdrawal-planning/export', { project, params, target, revision }),
   exportLab: (project: string, params: Params, revision: number) =>
     download('/api/modules/production_lab/export', { project, params, target: 'lab', revision }),
-  exportTables: (module: string, project: string, params: Params, table?: string, format: 'xlsx' | 'csv' = 'xlsx') =>
-    download(`/api/modules/${module}/export`, { project, params, target: 'tables', id: table, format }),
+  exportTables: (module: string, project: string, params: Params, table?: string, format: 'xlsx' | 'csv' = 'xlsx', view?: TableViewOptions, revision?: number) =>
+    download(`/api/modules/${module}/export`, { project, params, target: 'tables', id: table, format, view, revision }),
 }
 
 export function defaults(spec: ModuleSpec): Params {

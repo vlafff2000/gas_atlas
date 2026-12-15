@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
+import { areaTitle, labelOf } from './navigation'
 import { Icon } from './Icon'
 import type { ModuleSpec, Project } from './api'
 import { alwaysInMenu, hiddenPages, PROJECT_PAGES } from './api_projects'
-import { menuPrefs, PAGES_GROUP } from './menuPrefs'
+import { classicMenu, menuPrefs, PAGES_GROUP } from './menuPrefs'
 import { usePref } from './chartPrefs'
 import './menuwindow.css'
 
@@ -18,6 +19,7 @@ interface Props {
 /** Окно «Разделы меню»: большие группы боковой панели, в каждой — свои разделы и модули с флажками. */
 export function MenuWindow({ groups, project, onClose }: Props) {
   const menu = usePref(menuPrefs)
+  const classic = usePref(classicMenu)
   const [open, setOpen] = useState<Set<string>>(new Set())
   const hidden = hiddenPages(project)
   const hiddenGroups = new Set(menu?.groups ?? [])
@@ -49,7 +51,7 @@ export function MenuWindow({ groups, project, onClose }: Props) {
           <button type="button" className="menu-close" onClick={onClose} aria-label="Закрыть" title="Закрыть (Esc)">×</button>
         </header>
         <p className="muted small-text menu-note">Выбор запоминается на этом компьютере и одинаков для всех объектов.
-          Галочка у группы прячет её целиком. «Данные» и «Настройки» видны всегда.</p>
+          Снимите отметку, чтобы скрыть раздел. {!classic && 'Рядом с прежним названием раздела указан путь в меню по задачам.'}</p>
         <div className="menu-groups">
           {sections.map(sec => {
             const groupOff = hiddenGroups.has(sec.title)
@@ -74,7 +76,9 @@ export function MenuWindow({ groups, project, onClose }: Props) {
                       <li key={e.id}>
                         <label>
                           <input type="checkbox" checked={e.locked || !hidden.has(e.id)} disabled={e.locked} onChange={() => toggleItem(e.id)} />
-                          <span>{e.title}</span>
+                          <span>{e.title}
+                            {!classic && <small className="menu-path">{areaTitle({ ...e, group: sec.title })} → {labelOf({ ...e, group: sec.title })}</small>}
+                          </span>
                         </label>
                       </li>
                     ))}

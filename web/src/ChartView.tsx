@@ -1872,9 +1872,10 @@ export function ChartView({ chart: given, module, format, compact, excludeMode, 
             </span>}
           </>}
           {!chart.id.startsWith('builder') && <span className="chart-tools">
-            <button type="button" className={'icon' + (settings ? ' on' : '')} aria-pressed={settings} onClick={() => settings ? setSettings(false) : openFormat(element)}
+            <button type="button" className={'icon format-chart' + (settings ? ' on' : '')} aria-pressed={settings} onClick={() => settings ? setSettings(false) : openFormat(element)}
               title="Формат графика: заголовок, легенда, сетка, оси, цвет и маркеры рядов — как в Excel">
-              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v1.9M8 12.3v1.9M1.8 8h1.9M12.3 8h1.9M3.6 3.6l1.3 1.3M11.1 11.1l1.3 1.3M3.6 12.4l1.3-1.3M11.1 4.9l1.3-1.3" /></svg>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 5h4m3 0h7M1 11h8m3 0h3M5 3.5h3v3H5ZM9 9.5h3v3H9Z" /></svg>
+              Формат
             </button>
           </span>}
           {onCopy && <CopyButton onCopy={() => onCopy(screenView())} />}

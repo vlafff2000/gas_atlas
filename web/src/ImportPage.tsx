@@ -1,11 +1,13 @@
 // Раздел «Импорт данных»: таблицы (простой и подробный режим) и данные давлений для кроссплота.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { pickLocalFiles } from './FilePicker'
-import type { Project } from './api'
+import type { ModuleSpec, Project } from './api'
 import {
   importApi, type Applied, type Book, type CheckFile, type FileInfo, type FileOptions, type ImportOptions, type IssueSource, type Pending,
   type PressureChoice, type PressureDemo, type PressureInspect, type SheetChoice, type SimpleInspect, type Spec, type Upload,
 } from './api_import'
+import { hasSource } from './navigation'
+import { SourceGuide } from './SourceGuide'
 import { ImportChecklist } from './ImportChecklist'
 import { projectsApi } from './api_projects'
 import { RowFixer } from './RowFixer'
@@ -15,7 +17,7 @@ import { TableDock } from './TableDock'
 import './import.css'
 import { BaseModel } from './BaseModel'
 import { FolderSources } from './FolderSources'
-import { ResearchImport } from './ResearchImport'
+import { ResearchImport, researchGuides } from './ResearchImport'
 
 const ACCEPT = 'xlsx xls xlsm ods csv tsv txt dat docx'
 const ENCODINGS = [['auto', 'Автоопределение'], ['utf-8-sig', 'utf-8-sig'], ['cp1251', 'cp1251'], ['utf-16', 'utf-16'],
@@ -25,7 +27,7 @@ const DELIMITERS = [['auto', 'Автоопределение'], ['\t', 'Табу
 const AUTO: FileOptions = { encoding: 'auto', delimiter: 'auto' }
 const sep = '\u0000'
 
-interface Message { text: string; ok: boolean; undo?: string }
+interface Message { text: string; ok: boolean; undo?: string; imported?: string[] }
 
 /** Итог загрузки; после сохранения — кнопка «Откатить этот импорт» (данные возвращаются из копии, сделанной перед ним). */
 function ImportNote({ message, project, onProject, onMessage }:
@@ -68,15 +70,18 @@ function QualityReport({ quality }: { quality: Pending['quality'] }) {
 }
 
 interface Props {
+  modules: ModuleSpec[]
   project: Project | null
   onProject: (p: Project) => void
   onCreated: (id: string) => Promise<void>
   /** Открыть сразу подраздел «Данные давлений» (адрес `#/@import/pressure`, ссылка со страницы кроссплота). */
   pressure?: boolean
+  guideId?: string
   researchFiles?: boolean
 }
 
-export function ImportPage({ project, onProject, onCreated, pressure, researchFiles }: Props) {
+export function ImportPage({ modules, project, onProject, onCreated, pressure, researchFiles, guideId }: Props) {
+  const [researchGuide, setResearchGuide] = useState(guideId && Object.values(researchGuides).includes(guideId) ? guideId : researchGuides.trace)
   const [options, setOptions] = useState<ImportOptions | null>(null)
   const [tab, setTab] = useState<'tables' | 'pressure' | 'research'>(pressure ? 'pressure' : researchFiles ? 'research' : 'tables')
   const [failure, setFailure] = useState('')
@@ -87,15 +92,18 @@ export function ImportPage({ project, onProject, onCreated, pressure, researchFi
       <header className="module-title">
         <div>
           <h1>Импорт данных</h1>
-          <p className="lede">Отчёты и записи приборов загрузите во вкладке <a href="#/@import/research">«Отчёты и записи ГИС и ГДИ»</a>. Простой режим: перетащите все файлы сразу. Подробный: настройка шапки и колонок каждого листа.
-            ЭЛПРО, учёт газа, ГИС, положение скважин, замеры воды и ГГХ распознаются сами и идут в той же проверке и той же загрузке, как и книги давлений для кроссплота. Вкладка «Давления: тонкая настройка» нужна только чтобы вручную уточнить роли листов и сценарии.
-            Какие колонки и форматы нужны — в <a href={tab === 'pressure' ? '#/@help/pressure' : '#/@help'}>справке по форматам данных</a>.</p>
+          <p className="lede">Выберите источник, проверьте распознанные данные и подтвердите загрузку в проект.</p>
         </div>
       </header>
       {failure && <div className="note warning">{failure}</div>}
+      <div className="import-options">
       {project && <ImportChecklist project={project} onProject={onProject} />}
-      <FolderSources key={project?.id ?? 'no-project'} project={project} onProject={onProject} />
-      <BaseModel key={'bm-' + (project?.id ?? 'no-project')} project={project} onProject={onProject} />
+      <FolderSources initiallyOpen={guideId === 'folder_sources'} key={project?.id ?? 'no-project'} project={project} onProject={onProject} />
+      <details className="model-source" open={guideId?.startsWith('model')}>
+        <summary>Базовая модель объекта · tNavigator</summary>
+        <BaseModel key={'bm-' + (project?.id ?? 'no-project')} project={project} onProject={onProject} />
+      </details>
+      </div>
       <NewProject project={project} onCreated={onCreated} />
       {project && options && (
         <>
@@ -105,22 +113,23 @@ export function ImportPage({ project, onProject, onCreated, pressure, researchFi
             <button type="button" role="tab" aria-selected={tab === 'pressure'} onClick={() => setTab('pressure')}>Давления: тонкая настройка листов и сценариев</button>
           </div>
           {project.demo && <div className="note warning">Это демонстрационный проект. Для рабочих файлов создайте отдельный проект.</div>}
-          {tab === 'tables'
-            ? (
-              <>
-                <TablesImport key={project.id} project={project} options={options} onProject={onProject} />
-              </>
-            )
-            : tab === 'research'
-              ? <ResearchImport key={project.id} project={project.id} view="import" well="" onProject={onProject} />
-              : <PressureImport key={project.id} project={project} options={options} onProject={onProject} />}
+          <div className="import-layout">
+            <SourceGuide key={tab} tab={tab} guideId={tab === 'research' ? researchGuide : guideId} />
+            <div className="import-work">
+              {tab === 'tables'
+                ? <TablesImport modules={modules} key={project.id} project={project} options={options} onProject={onProject} />
+                : tab === 'research'
+                  ? <ResearchImport key={project.id} project={project.id} view="import" well="" guideId={researchGuide} onGuide={setResearchGuide} onProject={onProject} />
+                  : <PressureImport key={project.id} project={project} options={options} onProject={onProject} />}
+            </div>
+          </div>
         </>
       )}
     </>
   )
 }
 
-/** Создание проекта здесь — только когда объектов ещё нет; дальше — «+ Новый проект» в списке слева. */
+/** Создание проекта здесь — только когда объектов ещё нет; дальше — «+ Новый проект» рядом с выбором объекта. */
 function NewProject({ project, onCreated }: { project: Project | null; onCreated: (id: string) => Promise<void> }) {
   const [name, setName] = useState('')
   const [failure, setFailure] = useState('')
@@ -132,9 +141,7 @@ function NewProject({ project, onCreated }: { project: Project | null; onCreated
       await onCreated(id)
     } catch (e) { setFailure((e as Error).message) }
   }
-  if (project) {
-    return <div className="toolbar"><span className="muted">Загрузка в проект «{project.name}». Новый объект — «+ Новый проект» в списке слева.</span></div>
-  }
+  if (project) return null
   return (
     <form className="new-project" onSubmit={e => { e.preventDefault(); create() }}>
       <strong>Сначала создайте проект</strong>
@@ -237,7 +244,7 @@ function Metrics({ items }: { items: [string, number][] }) {
 type Detailed = Record<string, Record<string, { spec: Spec | null; valid: boolean }>>
 type Books = Record<string, Book & { duplicate: string }>
 
-function TablesImport({ project, options, onProject }: { project: Project; options: ImportOptions; onProject: (p: Project) => void }) {
+function TablesImport({ modules, project, options, onProject }: { modules: ModuleSpec[]; project: Project; options: ImportOptions; onProject: (p: Project) => void }) {
   const uploads = useUploads()
   const [view, setView] = useState<'simple' | 'detailed'>('simple')
   const [mode, setMode] = useState('auto')
@@ -324,19 +331,25 @@ function TablesImport({ project, options, onProject }: { project: Project; optio
       const r: Applied = await importApi.apply(project.id, pending.id, policy, accept, keepRejected)
       onProject(r.project)
       setPending(null); uploads.clear(); setChoices({}); setDetailed({}); setFileOpts({}); setFine('')
-      setMessage({ text: r.message, ok: true, undo: r.undo?.snapshot })
+      setMessage({ text: r.message, ok: true, undo: r.undo?.snapshot, imported: pending.counts.filter(c => c.rows > 0).map(c => c.module) })
     } catch (e) { setMessage({ text: (e as Error).message, ok: false }) }
     setBusy(false)
   }
 
   const [gisTable, setGisTable] = useState<Record<string, string>>({})   // тип таблицы «База ГИС», выбранный вручную; пусто — по заголовкам
 
+  const imported = message?.imported ?? []
+  const nextModules = modules.filter(m =>
+    m.needs.some(id => imported.includes(id) || (id === 'response' && imported.includes('pressure_survey'))) &&
+    m.needs.every(id => hasSource(project.tables, id)),
+  )
   const fineRow = simple?.rows.find(r => r.token + sep + r.sheet === fine)
   const sheetTypes = options.sheet_types
   const rowTypes = options.sheet_types.filter(t => t.value !== 'auto')
 
   return (
     <section className="panel import">
+      <FilePicker uploads={uploads} paste help="Excel / ODS / CSV / TXT — можно сразу много файлов. Перетащите их сюда." />
       <div className="form-row">
         <div className="segmented" role="radiogroup" aria-label="Режим импорта"
              title="Простой: перетащите все файлы, программа определит тип каждого листа, проверка — в одной таблице. Подробный: ручная настройка шапки и колонок каждого листа.">
@@ -368,7 +381,7 @@ function TablesImport({ project, options, onProject }: { project: Project; optio
       <p className="muted small">Давления внутри проекта: кгс/см². При выборе МПа пересчитываются давления, ΔP² и коэффициенты БД.
         Единицы Q в заголовке имеют приоритет; a и b БД считаются заданными для единиц Q исходного файла и пересчитываются вместе с ним.</p>
 
-      <FilePicker uploads={uploads} paste help="Excel / ODS / CSV / TXT — можно сразу много файлов. Перетащите их сюда." />
+
 
       {view === 'simple' && simple && (
         <>
@@ -479,6 +492,10 @@ function TablesImport({ project, options, onProject }: { project: Project; optio
       </div>
       <ImportNote message={message} project={project} onProject={onProject} onMessage={setMessage} />
 
+      {nextModules.length > 0 && <nav className="import-next" aria-label="Что открыть после загрузки">
+        <strong>Перейти к анализу</strong>
+        {nextModules.map(m => <a key={m.id} href={'#/' + m.id}>{m.title}</a>)}
+      </nav>}
       {pending && (
         <div className="check-result">
           <h2>Результат проверки</h2>

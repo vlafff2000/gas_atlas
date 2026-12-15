@@ -133,6 +133,7 @@ export const ATLAS_DATA = [
 ]
 
 export const MODULE_INPUTS: Record<string, string[]> = {
+  response: ['pressure_survey', 'object_pressure'],
   research: ['gdi', 'gdi_trace', 'gdi_report', 'gis_report', 'gis_las', 'gis_packs'],
   'withdrawal-planning': ['withdrawal_workbook', 'groups', 'gdi', 'construction', 'gdi_sand', 'plan'],
   'balance-model': ['balance_workbook', 'gas_db', 'object_pressure', 'plan'],

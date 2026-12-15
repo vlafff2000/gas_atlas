@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import type { Assignments, Cell, Column, Table } from './api'
+import type { Assignments, Cell, Column, Table, TableViewOptions } from './api'
 import { formatCell } from './format'
 import { tableBars, tableSync, usePref } from './chartPrefs'
 import { nextSyncId, publish, subscribe, synced } from './chartSync'
@@ -21,7 +21,8 @@ const blank = (v: Cell) => v === null || v === ''
 
 interface Props {
   table: Table
-  onDownload: (format: 'xlsx' | 'csv') => Promise<void>
+  customize?: boolean
+  onDownload: (format: 'xlsx' | 'csv', view?: TableViewOptions) => Promise<void>
   onApply?: (add: string[], remove: string[], reason: string) => Promise<void>
   onAssign?: (changes: Assignments, journal: string) => Promise<void>
   onLoad?: () => Promise<Table>      // для таблицы с `deferred`: полные строки
@@ -50,11 +51,25 @@ async function copyText(text: string): Promise<void> {
   if (!ok) throw new Error('Не удалось скопировать: браузер не дал доступ к буферу обмена.')
 }
 
-export function TableView({ table: given, onDownload, onApply, onAssign, onLoad, onRow, rowOpen, selectedRowId, rowHint, onWell, mapLink, docked }: Props) {
+export function TableView({ table: given, customize, onDownload, onApply, onAssign, onLoad, onRow, rowOpen, selectedRowId, rowHint, onWell, mapLink, docked }: Props) {
   const [loaded, setLoaded] = useState<Table | null>(null)
   const [loading, setLoading] = useState(false)
   useEffect(() => { setLoaded(null) }, [given])
-  const table = loaded ?? given
+  const source = loaded ?? given
+  const [editing, setEditing] = useState(false)
+  const [hidden, setHidden] = useState<string[]>([])
+  const [decimals, setDecimals] = useState<number | null>(null)
+  // Не разрываем объединённые ячейки, ссылки формул и поля редактирования.
+  const selectable = !source.header?.length && !source.merges?.length && !source.hasFormulas && !source.action
+  const visible = source.columns.filter(c => !selectable || !hidden.includes(c.key))
+  const shown = visible.length ? visible : source.columns
+  const changedView = shown.length !== source.columns.length || decimals !== null
+  const table = useMemo(() => decimals === null ? source : {
+    ...source, columns: source.columns.map(c => c.kind === 'number' ? { ...c, decimals } : c),
+  }, [source, decimals])
+  const isHidden = (c: Column) => selectable && visible.length > 0 && hidden.includes(c.key)
+  const view = changedView ? { columns: shown.map(c => c.key), decimals } : undefined
+  const numbers = source.columns.some(c => c.kind === 'number')
   // колонка «Скважина»: номер со ссылкой на Карты ГСП; щелчок по ссылке не открывает строку журнала
   const cellView = (c: Column, v: Cell) => {
     if (c.key === 'well' && onWell && !blank(v)) {
@@ -132,7 +147,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
   const merged = paint.starts.size > 0      // объединения не сортируем и не делим на страницы: блоки должны остаться целыми
   const order = useMemo(() => {
     const idx = Array.from({ length: table.count }, (_, i) => i)
-    if (sort && !merged) {
+    if (sort && !merged && table.rows[sort.col]) {
       const values = table.rows[sort.col]
       idx.sort((i, j) => {
         const a = values[i], b = values[j]
@@ -147,8 +162,8 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
     setSort(s => (s?.col === col ? (s.dir === 1 ? { col, dir: -1 } : null) : { col, dir: 1 }))
 
   const copy = () => {
-    const head = table.columns.map(c => (c.unit ? `${c.label}, ${c.unit}` : c.label)).join('\t')
-    const body = order.map(i => table.columns.map((c, k) => formatCell(table.rows[k][i], c)).join('\t')).join('\n')
+    const head = table.columns.filter(c => !isHidden(c)).map(c => (c.unit ? `${c.label}, ${c.unit}` : c.label)).join('\t')
+    const body = order.map(i => table.columns.flatMap((c, k) => isHidden(c) ? [] : [formatCell(table.rows[k][i], c)]).join('\t')).join('\n')
     copyText(head + '\n' + body).catch(e => setFailure((e as Error).message))
   }
 
@@ -185,6 +200,27 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
 
   const body = (
     <>
+      {editing && <div className="table-format">
+        <div className="toolbar">
+          {numbers && <label className="inline-field">Знаков после запятой
+            <select value={decimals ?? ''} onChange={e => setDecimals(e.target.value === '' ? null : Number(e.target.value))}>
+              <option value="">По столбцу</option>
+              {[0,1,2,3,4,5,6].map(n => <option key={n}>{n}</option>)}
+            </select>
+          </label>}
+          <button type="button" className="quiet small" onClick={() => { setHidden([]); setDecimals(null) }}>Сбросить вид</button>
+          <button type="button" className="quiet small" onClick={() => setEditing(false)}>Готово</button>
+        </div>
+        {selectable ? <div className="column-options">{table.columns.map((c,k) => <label key={c.key}>
+          <input type="checkbox" checked={!isHidden(c)} disabled={shown.length === 1 && !isHidden(c)}
+            onChange={e => {
+              if (sort?.col === k) setSort(null)
+              setHidden(e.target.checked ? hidden.filter(id => id !== c.key) : [...hidden, c.key])
+            }} /> {c.label}{c.unit ? ', ' + c.unit : ''}
+        </label>)}</div> : <p>Состав столбцов закреплён для таблиц с группами, объединениями, формулами или редактированием.</p>}
+        <p className="muted small">Копирование и выгрузка этой таблицы учитывают выбранные столбцы. Точность меняет вид чисел на экране и в XLSX. В CSV сохраняются исходные значения. Файлы сохраняют порядок строк расчёта.</p>
+      </div>}
+      {failure && !action && !assign && <p className="field-error" role="alert">{failure}</p>}
       {table.deferred && !loaded ? <p className="muted table-empty">{failure || 'Загружаю строки…'}</p> : table.count === 0 ? <p className="muted table-empty">Нет строк для выбранных условий.</p> : (
         <div className="table-scroll" ref={scroller} onMouseLeave={syncOn && dateCol >= 0 ? () => publish(myId.current, null, null) : undefined}>
           <table className={(action ? 'has-check' : '') + (table.columns.length > 2 ? ' frozen' : '')}>
@@ -197,7 +233,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
               ))}
               <tr>
                 {action && <th className="check">{action.column ?? 'Исключить'}</th>}
-                {table.columns.map((c, k) => (
+                {table.columns.map((c, k) => isHidden(c) ? null : (
                   <th key={c.key} className={c.kind} aria-sort={sort?.col === k ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
                     <button type="button" onClick={() => toggleSort(k)}>
                       {c.label}{c.unit && <span className="unit">{c.unit}</span>}
@@ -218,7 +254,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
                       onClick={onRow && (!rowOpen || rowOpen(i)) ? () => onRow(i) : undefined}
                       title={onRow && (!rowOpen || rowOpen(i)) ? rowHint ?? 'Открыть эту строку в таблице файла' : undefined}>
                     {action && <td className="check">{id ? <input type="checkbox" checked={on} onChange={() => flip(id)} aria-label={action.column ?? 'Исключить'} /> : null}</td>}
-                    {table.columns.map((c, k) => paint.covered.has(i + ':' + k) ? null : assign?.editable.includes(c.key) ? (
+                    {table.columns.map((c, k) => isHidden(c) || paint.covered.has(i + ':' + k) ? null : assign?.editable.includes(c.key) ? (
                       <td key={c.key} className="edit">
                         <input value={current(i, c.key)} maxLength={200} aria-label={c.label}
                           onChange={e => edit(i, c.key, e.target.value)} />
@@ -278,6 +314,12 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
       <h3>{table.title}</h3>
       <span className="muted">{table.count} строк</span>
       <span className="head-actions">
+        {customize && !table.deferred && (selectable || numbers) && <button type="button"
+          className={'quiet small' + (editing || changedView ? ' on' : '')} aria-expanded={editing}
+          onClick={e => { e.preventDefault(); setEditing(!editing) }}>
+          {selectable ? 'Столбцы' : 'Точность'}{shown.length !== table.columns.length && ' · ' + shown.length + ' из ' + table.columns.length}
+          {decimals !== null && ' · ' + decimals + ' зн.'}
+        </button>}
         {dateCol >= 0 && (
           <button type="button" className={'quiet small' + (syncOn ? ' on' : '')} aria-pressed={syncOn}
             onClick={e => { e.preventDefault(); tableSync.set(!syncOn) }} title="Связь с графиками по времени: курсор графика подсвечивает строку таблицы, наведение на строку ставит курсор на графики">Связь с графиком</button>
@@ -289,7 +331,7 @@ export function TableView({ table: given, onDownload, onApply, onAssign, onLoad,
         <button type="button" className="quiet small" onClick={e => { e.preventDefault(); copy() }} title="Скопировать для вставки в Excel">Копировать</button>
         {(['xlsx', 'csv'] as const).map(f => (
           <button key={f} type="button" className="quiet small" title={f === 'csv' ? 'CSV с разделителем «;» для Excel' : undefined}
-            onClick={e => { e.preventDefault(); onDownload(f).catch(err => setFailure((err as Error).message)) }}>{f.toUpperCase()}</button>
+            onClick={e => { e.preventDefault(); onDownload(f, view).catch(err => setFailure((err as Error).message)) }}>{f.toUpperCase()}</button>
         ))}
       </span>
     </>

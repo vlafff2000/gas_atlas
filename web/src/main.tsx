@@ -13,6 +13,7 @@ import './passport.css'
 import './logbutton.css'
 import './busybar.css'
 import { App } from './App'
+import './workbench.css'
 import { mountLogButton } from './LogButton'
 import { mountBusyBar } from './BusyBar'
 

@@ -682,6 +682,8 @@ def _table_json(t: Table, defer: bool = False) -> dict[str, Any]:
     out = {'id': t.id, 'title': t.title, 'columns': [asdict(c) for c in t.columns], 'note': t.note,
            'collapsed': t.collapsed, 'action': action, 'header': [[[a, n] for a, n in row] for row in t.header],
            'rows': [_column(frame[k]) for k in keys], 'count': len(frame)}  # по колонкам: компактнее
+    if t.formulas:
+        out['hasFormulas'] = True
     if t.styles:      # оформление ячеек, как в XLSX (заливка, шрифт, линия) — на экране то же самое
         out['styles'] = [{'rows': s.rows, 'fill': s.fill, 'font': s.font, 'columns': s.columns, 'border': s.border}
                          for s in t.styles]

@@ -50,7 +50,7 @@ const dirOf = (path: string) => path.replace(/[\\/][^\\/]*$/, '') || path.slice(
 const nameOf = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 /** Раздел «Источники»: папка проекта и файлы из других мест, роли файлов, статус загрузки в проект и кнопки «Проверить всё» / «Загрузить всё». */
-export function FolderSources({ project, onProject }: { project: Project | null; onProject?: (p: Project) => void }) {
+export function FolderSources({ project, onProject, initiallyOpen }: { initiallyOpen?: boolean; project: Project | null; onProject?: (p: Project) => void }) {
   const [folder, setFolder] = useState('')
   const [sources, setSources] = useState<Source[]>([])
   const [edits, setEdits] = useState<Record<string, FolderEdit>>({})
@@ -304,8 +304,8 @@ export function FolderSources({ project, onProject }: { project: Project | null;
   const multi = sources.length > 1
 
   return (
-    <details className="folder-sources" aria-label="Источники данных">
-      <summary><h2 style={{ display: 'inline' }}>Источники</h2> <span className="muted">папка с готовыми БД: свёрнуто, раскройте при необходимости</span></summary>
+    <details className="folder-sources" open={initiallyOpen} aria-label="Источники данных">
+      <summary><h2 style={{ display: 'inline' }}>Источники</h2> <span className="muted">папка с готовыми БД</span></summary>
       <p className="lede">Папка с файлами проекта: какой файл чем является. Укажите роли (многие определяются сами), нажмите «Проверить всё»: по каждому файлу будет сводка без записи в проект. Старые прогоны той же БД скрыты, виден самый свежий. Загрузить файл можно кнопкой «Загрузить» в его строке или сразу все отмеченные. Роли и признак нормированной базы сохраняются в папке рядом с данными.</p>
 
       {project && projectFolders?.project && (

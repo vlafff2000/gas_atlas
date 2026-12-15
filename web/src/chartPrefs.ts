@@ -83,7 +83,7 @@ if (typeof document !== 'undefined') {
 export const useAppliedTheme = () => usePref(applied)
 
 export const sidebarCollapsed = pref<boolean>('atlas.sidebar.collapsed', false)
-export const paramsCollapsed = pref<boolean>('atlas.params.collapsed', false)
+export const paramsCollapsed = pref<boolean | null>('atlas.params.collapsed', null)
 export const tableBars = pref<boolean>('atlas.table.bars', true)
 
 /** Общий масштаб по времени: прокрутка бегунка на одном графике двигает все графики по времени. */
