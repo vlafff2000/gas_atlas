@@ -10,3 +10,5 @@ export const PAGES_GROUP = 'Документы и настройки'
  */
 export interface MenuPrefs { hidden: string[]; groups: string[] }
 export const menuPrefs = pref<MenuPrefs | null>('atlas.menu', null)
+
+export const classicMenu = pref('atlas.navigation.classic', false)

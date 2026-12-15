@@ -3,15 +3,21 @@ import { api, type Project, type ResearchReportReview } from './api'
 
 type Kind = 'trace' | 'report' | 'gis-report' | 'las'
 
+export const researchGuides: Record<Kind, string> = {
+  trace: 'gdi_trace', report: 'gdi_report', 'gis-report': 'gis_report', las: 'gis_las',
+}
+
 const valueText = (value: unknown) => Array.isArray(value)
   ? value.map(row => Array.isArray(row) ? row.join('–') : String(row)).join(', ') || '—'
   : value == null ? '—' : String(value)
 
-export function ResearchImport({ project, view, well, onProject }: {
+export function ResearchImport({ project, view, well, onProject, guideId, onGuide }: {
+  guideId?: string; onGuide?: (id: string) => void
   project: string; view: string; well: string
   onProject: (p: Project, well: string, record: string, target: string, inputs?: Record<string, string | number>) => void
 }) {
-  const [kind, setKind] = useState<Kind>(view === 'las' ? 'las' : view === 'gis' ? 'gis-report' : view === 'reports' ? 'report' : 'trace')
+  const [kind, setKind] = useState<Kind>(() => (Object.keys(researchGuides) as Kind[]).find(k => researchGuides[k] === guideId)
+    ?? (view === 'las' ? 'las' : view === 'gis' ? 'gis-report' : view === 'reports' ? 'report' : 'trace'))
   const [files, setFiles] = useState<File[]>([])
   const [target, setTarget] = useState('')
   const [location, setLocation] = useState('auto')
@@ -79,7 +85,8 @@ export function ResearchImport({ project, view, well, onProject }: {
     <strong>Загрузить файлы исследования</strong>
     <div className="toolbar">
       <label className="field">Тип файла <select value={kind} disabled={busy} onChange={e => {
-        setKind(e.target.value as Kind); setFiles([]); setReview(null); setStatus(null)
+        const next = e.target.value as Kind
+        setKind(next); onGuide?.(researchGuides[next]); setFiles([]); setReview(null); setStatus(null)
       }}>
         <option value="trace">Записи давления</option><option value="report">PDF-отчёт ГДИ</option><option value="gis-report">Отчёт ГИС (PDF или Word)</option><option value="las">Кривые LAS</option>
       </select></label>

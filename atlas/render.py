@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import replace
 import re
 
 import math
@@ -567,6 +568,31 @@ def column_titles(table: Table) -> list[str]:
             at = 0
         titles.append(axis_title(' · '.join(groups + [c.label]), c.unit))
     return titles
+
+
+def table_view(table: Table, view: dict) -> Table:
+    """Выбранные столбцы и точность одной выгрузки. Исходная таблица остаётся в кеше расчёта."""
+    if not isinstance(view, dict):
+        raise ValueError('Некорректные настройки таблицы.')
+    keys, decimals = view.get('columns'), view.get('decimals')
+    if decimals is not None and (type(decimals) is not int or not 0 <= decimals <= 6):
+        raise ValueError('Выберите от 0 до 6 знаков после запятой.')
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
+        raise ValueError('Выберите столбцы таблицы.')
+    visible = set(keys)
+    columns = [c for c in table.columns if c.key in visible]
+    if [c.key for c in columns] != keys:
+        raise ValueError('Состав таблицы изменился. Обновите расчёт.')
+    if len(columns) != len(table.columns) and (table.header or table.merges or table.formulas or table.action):
+        raise ValueError('В этой таблице состав столбцов закреплён.')
+    if decimals is not None:
+        columns = [replace(c, decimals=decimals) if c.kind == 'number' else c for c in columns]
+    styles = []
+    for style in table.styles:
+        kept = [key for key in style.columns if key in visible]
+        if not style.columns or kept:
+            styles.append(replace(style, columns=kept))
+    return replace(table, columns=columns, styles=styles)
 
 
 def table_frame(table: Table) -> pd.DataFrame:

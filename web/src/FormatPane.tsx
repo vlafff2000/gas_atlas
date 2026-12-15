@@ -165,7 +165,7 @@ export function FormatPane({ chart, element, onElement, scope, onScope, doc, onD
   const section = kind === 'options' ? sections?.find(item => item.id === id) : undefined
 
   return (
-    <CollapsibleFormatFields.Provider value={!!sections?.length}>
+    <CollapsibleFormatFields.Provider value={true}>
     <Dialog title="Формат" subtitle={chart.title} onClose={onClose} dockRight>
       <div className="cs-scope">
         {seriesScopeHint ? 'Оформление действует на:' : 'Оформление графика и осей действует на:'}

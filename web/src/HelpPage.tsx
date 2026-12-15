@@ -5,6 +5,7 @@ import { importApi } from './api_import'
 import { ATLAS_DATA, COMPANION_DATA, MODULE_INPUTS, type DataGuide } from './dataHelp'
 import { HELP_TABS, type HelpBlock } from './helpTexts'
 import './help.css'
+import { sourceLink } from './SourceGuide'
 
 function Block({ b }: { b: HelpBlock }) {
   return (
@@ -58,7 +59,7 @@ function Guide({ item, expanded, onError }: { item: DataGuide; expanded: boolean
       <dl><dt>Где загрузить</dt><dd>{item.where}</dd></dl>
       <ul>{item.details.map((text, i) => <li key={i}>{text}</li>)}</ul>
       <div className="help-actions">
-        {item.href && <a href={item.href}>Перейти к загрузке</a>}
+        {item.href && <a href={sourceLink(item)}>Перейти к загрузке</a>}
         {item.help && <a href={'#/@help/' + item.help}>Колонки и примеры</a>}
         {item.templates?.map(name => <button key={name} type="button" className="quiet"
           onClick={() => importApi.template(name).catch(e => onError((e as Error).message))}>{name}</button>)}

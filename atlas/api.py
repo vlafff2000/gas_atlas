@@ -407,8 +407,6 @@ def create_app(projects: Projects | None = None) -> Starlette:
     def export(request, body):
         module = module_of(request)
         target = body.get('target')
-        if target == 'tables':
-            (result, _), _, _ = compute(module, body.get('project'), body.get('params'))
         if module.spec.id == 'withdrawal-planning' and target == 'schedule-template':
             import pandas as pd
             from .contract import Table
@@ -460,10 +458,20 @@ def create_app(projects: Projects | None = None) -> Starlette:
             except ValueError as e:
                 raise Failure(400, str(e)) from None
         elif target == 'tables':
+            (result, _), _, data = compute(module, body.get('project'), body.get('params'))
+            if body.get('revision') not in (None, data.revision):
+                raise Failure(409, 'Данные проекта изменились. Обновите расчёт.')
             wanted = body.get('id')
             tables = [t for t in result.tables if wanted in (None, t.id)]
             if not tables:
                 raise Failure(404, 'Таблица не найдена. Обновите расчет.')
+            if body.get('view') is not None:
+                if not wanted or len(tables) != 1:
+                    raise Failure(400, 'Настройки применяются к одной таблице.')
+                try:
+                    tables = [render.table_view(tables[0], body['view'])]
+                except ValueError as exc:
+                    raise Failure(400, str(exc)) from None
             if body.get('format') == 'csv':
                 if len(tables) != 1:
                     raise Failure(400, 'CSV выгружается по одной таблице')

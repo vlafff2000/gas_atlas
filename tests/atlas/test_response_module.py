@@ -134,7 +134,7 @@ def test_grouped_response_formats_pressure_by_source(env):
     client, pid, projects = env
     body = run(client, pid, wells=['31', '45'], view='combined', split='all')
     series = body['charts'][0]['series']
-    pressure = {s['name']: s['format_label'] for s in series if s.get('format_label')}
+    pressure = {s['name']: s['format_label'] for s in series if s.get('format_label', '').startswith('Давление')}
     assert pressure == {'№ 31': 'Давление (пересчет)', '№ 45': 'Давление (глубинный манометр)'}
 
     module = ResponseModule()
@@ -144,7 +144,7 @@ def test_grouped_response_formats_pressure_by_source(env):
     looks = {'№ 45|line': {'width': 5}, pressure['№ 45'] + '|line': {'color': '#ff1133'}}
     for styled in (apply_format(chart, {'series': looks}), apply_view(chart, {'looks': looks})):
         assert [(s.name, s.format_label, s.look) for s in styled.series if s.look] == [
-            ('№ 45', '', {'width': 5}),
+            ('№ 45', 'Уровень жидкости', {'width': 5}),
             ('№ 45', pressure['№ 45'], {'width': 5, 'color': '#ff1133'}),
         ]
 
@@ -429,9 +429,13 @@ def test_module_downloads_omit_excluded_measurements(env, monkeypatch):
     dates = pd.date_range('2025-01-01', periods=5, freq='MS')
     response = pd.DataFrame({'well': ['31'] * 5, 'horizon': ['А'] * 5, 'date': dates,
                              'pressure': [50, 51, 999999, 53, 54], 'level': [10, 11, 12, 13, 14]})
-    projects.store.commit(pid, frames={'response': response}, settings=projects.store.manifest(pid)['settings'])
+    # Проверяем ручное исключение. Иначе автоматический фильтр уже убрал выброс,
+    # и индекс 2 указывает на соседний замер 53. Автофильтр проверяет test_response_quality.
+    settings = {**projects.store.manifest(pid)['settings'], 'response_auto_outliers': False}
+    projects.store.commit(pid, frames={'response': response}, settings=settings)
     params = {'wells': ['31'], 'view': 'pressure', 'split': 'well'}
     before = run(client, pid, **params)['charts'][0]
+    assert before['series'][0]['y'] == [50, 51, 999999, 53, 54]
     point = before['series'][0]['ids'][2]
     result = client.post(f'/api/projects/{pid}/exclusions', json={'dataset': 'response', 'add': [point]})
     assert result.status_code == 200 and result.json()['added'] == 1

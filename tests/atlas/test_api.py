@@ -171,3 +171,28 @@ def test_project_seasons_for_period_picker(env):
     assert seasons and all({'kind', 'label', 'start', 'end'} <= set(s) for s in seasons)
     assert all(s['start'] <= s['end'] for s in seasons) and [s['start'] for s in seasons] == sorted((s['start'] for s in seasons), reverse=True)
     assert all(s['label'].startswith(('Отбор ', 'Закачка ')) for s in seasons)
+
+
+def test_table_view_export_keeps_original_data(env):
+    from io import BytesIO
+    from openpyxl import load_workbook
+    client, pid, _ = env
+    before = run(client, pid)
+    studies = table(before, 'studies')
+    column = next(c for c in studies['columns'] if c['kind'] == 'number')
+    keys = [studies['columns'][0]['key'], column['key']]
+    body = {'project': pid, 'params': {}, 'target': 'tables', 'id': 'studies',
+            'view': {'columns': keys, 'decimals': 3}, 'revision': before['revision']}
+    url = '/api/modules/gdi/export'
+    response = client.post(url, json=body)
+    assert response.status_code == 200, response.text
+    ws = load_workbook(BytesIO(response.content)).active
+    assert ws.max_column == 2 and ws['B2'].number_format == '0.000'
+    assert ws['B2'].value == pytest.approx(studies['rows'][studies['columns'].index(column)][0])
+    csv = client.post(url, json={**body, 'format': 'csv'})
+    assert csv.status_code == 200 and csv.content.decode('utf-8-sig').splitlines()[0].count(';') == 1
+    assert client.post(url, json={**body, 'revision': -1}).status_code == 409
+    for view in [{'columns': []}, {'columns': ['foo']}, {'columns': keys, 'decimals': -1},
+                 {'columns': keys, 'decimals': 50}, {'columns': keys[::-1]}]:
+        assert client.post(url, json={**body, 'view': view}).status_code == 400
+    assert table(run(client, pid), 'studies') == studies

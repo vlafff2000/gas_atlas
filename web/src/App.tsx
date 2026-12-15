@@ -29,12 +29,16 @@ import { TableDock } from './TableDock'
 import { formatDate } from './format'
 import { inMenu, PROJECT_PAGES, projectsApi, saveLink } from './api_projects'
 import { MenuWindow } from './MenuWindow'
-import { menuPrefs, PAGES_GROUP } from './menuPrefs'
+import { classicMenu, menuPrefs, PAGES_GROUP } from './menuPrefs'
 import { ProjectPages } from './ProjectPage'
 import { ImportPage } from './ImportPage'
 import { EmptyProjectSteps, hasData, NewProjectSteps } from './FirstSteps'
 import { HelpPage } from './HelpPage'
-import { SectionSearch, type Section } from './SectionSearch'
+import { SectionSearch } from './SectionSearch'
+import { TaskMenu } from './TaskMenu'
+import { areaTitle, hasSource, labelOf, type Section } from './navigation'
+import { ModuleSources, sourceLink } from './SourceGuide'
+import { ATLAS_DATA } from './dataHelp'
 import { WindowButtons } from './WindowButtons'
 import { openSecondWindow, useShared } from './windows'
 import { ResourceBadge } from './ResourceBadge'
@@ -90,6 +94,7 @@ export function App() {
 
   // быстрый переход к разделу: Ctrl+K (⌘K) из любого места
   const collapsed = usePref(sidebarCollapsed)
+  const classic = usePref(classicMenu)
   const currentTheme = usePref(theme)
   const [search, setSearch] = useState(false)
   const [help, setHelp] = useState(false)
@@ -109,14 +114,21 @@ export function App() {
   const space = !page && studySpaces(modules ?? [], project, spec?.id).find(s => s.tabs.some(t => t.id === spec?.id))
   const sections = useMemo<Section[]>(() => [
     ...(!hiddenGroups.has(studyGroup) ? spaces.flatMap(s => s.tabs.map(t => ({
-      id: t.id, title: t.title, group: s.title, hint: t.label + ' ' + s.title,
+      id: t.id, title: t.title, group: s.title, hint: t.label + ' ' + s.title + ' ' + (modules?.find(m => m.id === t.id)?.description ?? ''), missing: !t.ready,
     }))) : []),
     { id: '@import', title: 'Импорт данных', group: 'Данные', hint: 'загрузка файлов' },
     { id: '@help', title: 'Справка: форматы данных', group: 'Данные', hint: 'какие файлы и колонки принимает каждый модуль FAQ' },
-    ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description }))),
+    ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description, missing: !!project && m.needs.some(n => !hasSource(project.tables, n)) }))),
     ...(project && !hiddenGroups.has(PAGES_GROUP) ? PROJECT_PAGES.filter(p => inMenu(p.id, project)).map(p => ({ id: p.id, title: p.title, group: PAGES_GROUP })) : []),
   ], [groups, project, menu])
 
+  const current = page?.startsWith('@import') ? '@import' : page?.startsWith('@help') ? '@help' : page ?? spec?.id
+  const activeSection = sections.find(s => s.id === current)
+  const searchItems = useMemo(() => [...sections,
+    ...ATLAS_DATA.filter(d => d.href?.startsWith('#/@import')).map(d => ({
+      id: sourceLink(d)!.slice(2), title: 'Загрузить · ' + d.title, hint: d.format, group: 'Импорт данных',
+    })),
+  ], [sections])
   const openProject = (id: string) => { loadProjects().then(() => setProjectId(id)) }
   const createDemo = async (large = false) => {
     const { id } = await api.createDemo(large)
@@ -126,11 +138,28 @@ export function App() {
 
   if (fatal) return <div className="fatal"><h1>Газовый атлас</h1><p>{fatal}</p></div>
 
+  const picker = (
+    <div className="project-picker">
+      <label className="project-picker-field">
+        <span>Объект</span>
+        <select value={project?.id ?? ''} disabled={!projects?.length} onChange={e => setProjectId(e.target.value)}>
+          {!projects?.length && <option value="">нет проектов</option>}
+          {projects?.map(p => <option key={p.id} value={p.id}>{p.name}{p.demo ? ' (демо)' : ''}</option>)}
+        </select>
+      </label>
+      <SidebarNewProject onCreated={async id => { await loadProjects(); setProjectId(id) }} />
+    </div>
+  )
+
   return (
-    <div className={'shell' + (collapsed ? ' collapsed' : '')}>
+    <div className={'shell' + (classic ? '' : ' task-mode') + (collapsed ? ' collapsed' : '')}>
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true" />
+          <svg className="atlas-symbol" viewBox="0 0 36 30" aria-hidden="true">
+            <path d="M2 16C4 10 10 11 15 6S25 0 30 7 36 20 29 24 16 26 10 24 0 22 2 16Z" />
+            <path d="M7 17C9 13 14 14 18 9S26 6 29 12 30 20 24 22 5 21 7 17Z" />
+            <path d="M14 17C16 14 20 9 23 12S26 18 22 19 12 20 14 17Z" />
+          </svg>
           <span className="brand-name">Газовый атлас</span>
           <button type="button" className="side-toggle" onClick={() => sidebarCollapsed.set(!collapsed)}
             aria-expanded={!collapsed} title={collapsed ? 'Показать меню' : 'Свернуть меню'}>
@@ -139,22 +168,14 @@ export function App() {
         </div>
         <button type="button" className="side-search" onClick={() => setSearch(true)} title="Найти раздел (Ctrl+K)">
           <Icon name="search" />
-          <span className="side-label">Найти раздел</span><kbd className="side-label">Ctrl K</kbd>
+          <span className="side-label">Поиск по задачам</span><kbd className="side-label">Ctrl K</kbd>
         </button>
         <button type="button" className="side-menu" onClick={() => setMenuOpen(true)} title="Какие разделы и группы показывать в меню">
           <Icon name="menu" />
           <span className="side-label">Разделы меню</span>
         </button>
-        <div className="project-picker">
-          <label className="project-picker-field">
-            <span>Объект</span>
-            <select value={project?.id ?? ''} disabled={!projects?.length} onChange={e => setProjectId(e.target.value)}>
-              {!projects?.length && <option value="">нет проектов</option>}
-              {projects?.map(p => <option key={p.id} value={p.id}>{p.name}{p.demo ? ' (демо)' : ''}</option>)}
-            </select>
-          </label>
-          <SidebarNewProject onCreated={async id => { await loadProjects(); setProjectId(id) }} />
-        </div>
+        {classic && picker}
+        {!classic ? <TaskMenu sections={sections} current={current} /> : (
         <nav aria-label="Разделы">
           <section><h2>Данные</h2><ul><li><a href="#/@import" aria-current={page?.startsWith('@import') ? 'page' : undefined}>Импорт данных</a></li>
             <li><a href="#/@help" aria-current={page?.startsWith('@help') ? 'page' : undefined}>Справка: форматы данных</a></li></ul></section>
@@ -169,7 +190,7 @@ export function App() {
                     className={s.tabs.some(t => t.ready) ? undefined : 'no-data'}
                     title={s.tabs.map(t => t.title).join(' · ')}>{s.title}</a></li>
                 }) : items.filter(m => inMenu(m.id, project)).map(m => {
-                  const missing = project ? m.needs.filter(n => !project.tables[n]) : []
+                  const missing = project ? m.needs.filter(n => !hasSource(project.tables, n)) : []
                   return (
                     <li key={m.id}>
                       <a href={'#/' + m.id} aria-current={!page && m.id === spec?.id ? 'page' : undefined}
@@ -191,7 +212,11 @@ export function App() {
               ))}</ul>
             </section>
           )}
-        </nav>
+        </nav>)}
+        <button type="button" className="side-menu" onClick={() => classicMenu.set(!classic)}
+          title={classic ? 'Перейти к меню по задачам' : 'Вернуть привычное меню'}>
+          <Icon name="layers" /><span className="side-label">{classic ? 'Меню по задачам' : 'Классическое меню'}</span>
+        </button>
         <WindowButtons page={moduleId ?? ''} />
         <div className="theme-switch segmented" role="radiogroup" aria-label="Тема">
           {([['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Авто']] as [Theme, string][]).map(([t, label]) => (
@@ -205,14 +230,21 @@ export function App() {
         <ResourceBadge url={'/api/resources' + (project ? '?project=' + project.id : '')} />
       </aside>
       {help && <ShortcutsHelp onClose={() => setHelp(false)} />}
-      <SectionSearch sections={sections} open={search} onClose={() => setSearch(false)} onGo={id => { location.hash = '#/' + id }} />
+      <SectionSearch sections={searchItems} open={search} onClose={() => setSearch(false)} onGo={id => { location.hash = '#/' + id }} />
       {menuOpen && <MenuWindow groups={groups} project={project} onClose={closeMenu} />}
 
       <main className="workspace">
+        {!classic && <div className="context-bar">
+          {picker}
+          {activeSection && <div className="context-path"><span>{areaTitle(activeSection)}</span>
+            {labelOf(activeSection) !== areaTitle(activeSection) && <><Icon name="chevron-right" /><strong>{labelOf(activeSection)}</strong></>}
+          </div>}
+          <button type="button" className="quiet small" onClick={() => setHelp(true)}>Горячие клавиши</button>
+        </div>}
         {page?.startsWith('@help') ? (
           <HelpPage key={page} tab={page.slice(6)} />
-        ) : page === '@import' || page === '@import/pressure' || page === '@import/research' ? (
-          <ImportPage key={page} project={project} onProject={updateProject} pressure={page === '@import/pressure'} researchFiles={page === '@import/research'}
+        ) : page?.startsWith('@import') ? (
+          <ImportPage key={page} project={project} modules={(modules ?? []).filter(m => sections.some(s => s.id === m.id))} onProject={updateProject} pressure={page.startsWith('@import/pressure')} researchFiles={page.startsWith('@import/research')} guideId={page.split('/guide/')[1]}
                       onCreated={async id => { await loadProjects(); setProjectId(id) }} />
         ) : projects && projects.length === 0 ? (
           <NewProjectSteps onDemo={createDemo} onOpen={openProject} />
@@ -298,6 +330,7 @@ function ModuleView({ spec, project, onProject }: { spec: ModuleSpec; project: P
           </label>
         )}
       </header>}
+      <ModuleSources spec={spec} project={project} />
       <div className={'panels' + (two ? ' two' : '')}>
         {Array.from({ length: two ? 2 : 1 }, (_, i) => (
           <ModulePanel key={i} panel={i} labelled={two} spec={spec} project={project} onProject={onProject} />
@@ -359,10 +392,14 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
   const [toast, setToast] = useState<{ text: string; undo: boolean } | null>(null)
   const [pageSize, setPageSize] = useState<number>(remembered.get('chartPage', 6))
   const [page, setPage] = useState(1)
+  const builder = spec.id === 'builder'      // конструктор графиков: свой макет слева вместо панели параметров
+  const output = useRef<HTMLDivElement>(null)
+  const [display, setDisplay] = useState<'charts' | 'tables' | 'both'>('both')
+  const canSwitch = !!(result?.charts.length && result.tables.length) && !builder
+  const mode = canSwitch && !stagePick ? display : 'both'
   const [resets, setResets] = useState(0)
   const controller = useRef<AbortController | null>(null)
   const hasAuto = spec.params.some(p => p.auto)
-  const builder = spec.id === 'builder'      // конструктор графиков: свой макет слева вместо панели параметров
 
   // Начальные параметры: последние в 6 → сохранённый вид проекта (общий с 5.8) → умолчания.
   useEffect(() => {
@@ -626,6 +663,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       <div className="panel-head">
         {labelled && <strong>Панель {panel + 1}</strong>}
         {spec.group === studyGroup && <details className="study-hint"><summary>О разделе</summary>{spec.description}</details>}
+        {!!(result?.charts.length || result?.tables.length) && <button type="button" className="quiet small"
+          onClick={() => output.current?.scrollIntoView({ block: 'start' })}>К результатам ↓</button>}
         <span className="spacer" />
         {groupNames.length > 1 && <GroupColorsButton groups={groupNames} onChange={() => params && run(params)} />}
         {status.kind === 'running' && <span className="pulse">Считаю…</span>}
@@ -757,7 +796,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
       )}
 
       {result && (
-        <div className={'results' + (status.kind === 'running' ? ' stale' : '')}>
+        <div ref={output} className={'results' + (status.kind === 'running' ? ' stale' : '')}>
           {!!result.summary?.length && (
             <dl className="summary-strip" aria-label="Итоги выборки">
               {result.summary.map(st => (
@@ -822,8 +861,13 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                 : 'Щёлкните конец режима на графике давления.'}</span>}
               </>}
             </div>)}
+          {canSwitch && <div className="result-mode segmented" role="group" aria-label="Вид результата">
+            {([['charts', 'Графики'], ['tables', 'Таблицы'], ['both', 'Вместе']] as const).map(([id, title]) =>
+              <button type="button" key={id} disabled={!!stagePick} aria-pressed={mode === id}
+                onClick={() => setDisplay(id)}>{title}</button>)}
+          </div>}
           {result.charts.length > 0 && (
-            <>
+            <div className="result-charts" hidden={mode === 'tables'}>
               {excludeMode && <div className="note info">Щелкните по измеренной точке, чтобы исключить ее из расчета. Расчетные кривые и серые исключенные точки не выбираются.</div>}
               {result.charts.length > 1 && (
                 <div className="chart-bulk">
@@ -876,8 +920,9 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                   <button type="button" className="quiet" disabled={page >= pages} onClick={() => setPage(p => p + 1)}>Вперед</button>
                 </div>
               )}
-            </>
+            </div>
           )}
+          <div className="result-tables" hidden={mode === 'charts' || !result.tables.length}>
           <TableDock tables={result.tables} scope={spec.id} render={t => (
             <TableView key={t.id} table={t} mapLink={mapLink} docked
               selectedRowId={research && t.id === 'points' ? researchPoint : undefined}
@@ -885,7 +930,8 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
               onRow={research && t.id === 'research-register'
                 ? i => changeParams({ ...params, research: t.rows[0][i] })
                 : research && t.id === 'points' ? i => setResearchPoint(t.action?.ids?.[i] ?? null) : undefined}
-              onDownload={format => api.exportTables(spec.id, project.id, params, t.id, format)}
+              customize
+              onDownload={(format, view) => api.exportTables(spec.id, project.id, params, t.id, format, view, result.revision)}
               onLoad={t.deferred ? () => api.table(spec.id, project.id, params, t.id) : undefined}
               onApply={t.action?.kind === 'exclude' && t.action.dataset ? applyTable(t.action.dataset) : undefined}
               onAssign={t.action?.kind !== 'assign' ? undefined : t.action.target === 'object-categories' ? assignCategories
@@ -893,6 +939,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled }:
                 : t.action.target === 'wf-status' ? assignWfStatus
                 : t.action.target === 'gis-comments' ? assignGisComments : assignGroups} />
           )} />
+          </div>
         </div>
       )}
       </div>
