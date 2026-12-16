@@ -449,6 +449,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
       const query = new URLSearchParams(location.hash.split('?')[1])
       const well = query?.get('well')
       const view = query.get('view')
+      const inputScreening = research && query.get('variant') === 'screened' ? { view: 'gdi', variant: 'screened' } : {}
       const fromOverview = research && !well && view && ['trace', 'gdi', 'reports', 'las', 'gis'].includes(view)
         ? { view } : {}
       const fromPassport = well && (spec.id === 'gdi' || spec.id === 'gdi_trend')
@@ -457,7 +458,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
         view: query.get('view') === 'gis' ? 'gis' : 'gdi', record: '', report: '', variant: 'calculated',
         diagnosis_modes: '', diagnosis_windows: '', diagnosis_journal: '', diagnosis_order: false, diagnosis_steady: false,
         pressure_static_confirm: false, pressure_static_record: '', pressure_flow_record: '', pressure_static_window: '' } : {}
-      setParams(withSettings(spec, { ...base, ...own, ...local, ...fromOverview, ...fromPassport }, project))
+      setParams(withSettings(spec, { ...base, ...own, ...local, ...fromOverview, ...fromPassport, ...inputScreening }, project))
     })
     return () => { alive = false }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -772,7 +773,13 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
           href={'#/gdi?well=' + encodeURIComponent(String(params.well))}>Сравнить ГДИ скв. {String(params.well)} →</a>}
         {['gdi', 'gdi_trend'].includes(spec.id) && Array.isArray(params.wells) && params.wells.length === 1 &&
           <a className="study-link" href={'#/research?well=' + encodeURIComponent(String(params.wells[0]))}>
-            Интерпретация скв. {String(params.wells[0])} →</a>}
+            Интерпретация скв. {String(params.wells[0])} →
+          </a>}
+        {['gdi', 'gdi_trend'].includes(spec.id) &&
+          <a className="study-link" href={'#/research?view=gdi&variant=screened' +
+            (Array.isArray(params.wells) && params.wells.length === 1 ? '&well=' + encodeURIComponent(String(params.wells[0])) : '')}>
+            Входной контроль ГДИ →
+          </a>}
         {selectable && (
           <label className={'toggle mode' + (excludeMode ? ' on' : '')}>
             <input type="checkbox" checked={excludeMode} onChange={e => setExcludeMode(e.target.checked)} />

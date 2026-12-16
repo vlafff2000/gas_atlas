@@ -102,3 +102,28 @@ def test_linearized_bends_detect_shape_without_interpreting_physical_cause():
     normalized = [2., 4., 3., 7., 8.]
     assert bends({i: (q, q * y) for i, (q, y) in enumerate(zip(rates, normalized))}, range(5), .1) == [1, 2, 3]
     assert bends({i: (q, q * (2 + .01 * q)) for i, q in enumerate(rates)}, range(5), .1) == []
+
+
+def test_primary_input_control_applies_only_the_unique_interior_deviation(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.store.create('Входной контроль ГДИ')
+    rates = [20., 30., 40., 50., 60., 30.]
+    dp2 = [2*q + .02*q*q for q in rates]
+    dp2[2] *= 2.5
+    frame = pd.DataFrame({'well': '17', 'date': pd.Timestamp('2025-11-15'), 'method': 'ДИКТ',
+                          'study': '1', 'q': rates, 'dp2': dp2, 'p_res': 80.,
+                          'p_bh': [(80**2 - value)**.5 for value in dp2]})
+    projects.store.commit(pid, {'gdi': frame})
+    params = {'diagnosis_order': True, 'variant': 'screened'}
+    with TestClient(create_app(projects)) as client:
+        response = client.post('/api/modules/research/run', json={'project': pid, 'params': params})
+        assert response.is_success, response.text
+        audit = data_table(response, 'research-input-review')
+        assert audit[4][2] == 'Кандидат на снятие'
+        assert audit[2][5] == 'Обратный ход'
+        assert data_table(response, 'research-selected-fit')[0] == ['1, 2, 4, 5, 6']
+        accepted = client.post(f'/api/projects/{pid}/state/research', json={'params': params})
+        assert accepted.is_success, accepted.text
+        saved = projects.store.manifest(pid)['settings']['panels']['research']['accepted']
+        assert [x['Q'] for x in saved['gdm_modes']] == [20000, 30000, 50000, 60000, 30000]
+        assert len(projects.store.load(pid)[1]['gdi']) == 6
