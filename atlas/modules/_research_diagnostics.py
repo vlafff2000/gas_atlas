@@ -8,7 +8,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from atlas import passport_card
+from atlas import gdi_mode_qc, passport_card
 from atlas.engine.modules import gdi as calculation
 from ..contract import Axis, Chart, Column, Event, Note, ParamError, Series, Table, plain
 from ..domain import DatasetKind as D
@@ -89,13 +89,20 @@ class Diagnosis:
     proposals: list
     unassigned: list
     isochronal: bool
+    input_review: list[gdi_mode_qc.Mode]
 
     def recommended(self):
         return [mode for mode in self.active if mode not in self.candidates and mode not in self.blocked]
 
     def selection(self, params, threshold):
         variant = params['variant']
-        if variant == 'manual':
+        if variant in ('screened', 'screened_all'):
+            try:
+                selected = gdi_mode_qc.selected_numbers(self.input_review, 'recommended' if variant == 'screened' else 'all')
+            except ValueError as exc:
+                raise ParamError(str(exc)) from exc
+            ids = [n for n in self.active if n in selected]
+        elif variant == 'manual':
             numbers = select_numbers(params['diagnosis_modes'], self.active)
             ids = [n for n in self.active if n in numbers]
         else:
@@ -122,6 +129,15 @@ class Diagnosis:
         return rows, model
 
     def add_tables(self, result, threshold):
+        if self.input_review:
+            result.tables.append(Table('research-input-review', 'Входной контроль режимов', pd.DataFrame([
+                dict(mode=m.number, q=m.q / 1000 if m.q is not None else None, branch=m.branch,
+                     residual=m.residual_pct, verdict=m.decision, note=' · '.join(m.notes))
+                for m in self.input_review]), [
+                Column('mode', 'Режим', kind='number'), Column('q', 'Q', 'тыс. м³/сут', 3, 'number'),
+                Column('branch', 'Ход'), Column('residual', 'Отклонение ΔP²', '%', 1, 'number'),
+                Column('verdict', 'Решение'), Column('note', 'Причина')],
+                note='Режим «По входному контролю» применяет отбор из этой таблицы. Для ручного решения укажите номера режимов.'))
         rows = []
         for mode, row in self.rows.iterrows():
             selected = mode in self.active
@@ -382,9 +398,17 @@ def diagnose(original, data, params):
                                     f'Режим {late} при большем Q подтверждён забойной записью')
     for mode in bends(pairs, active, relative):
         signs[mode].append('Локальный перегиб ΔP²/Q(Q). Сверьте соседние ступени, условия испытания и PVT')
+    input_records = []
+    for mode in active:
+        point = rows.loc[mode]
+        values = [plain(point.get(k)) for k in ('q', 'p_res', 'p_bh', 'dp2')]
+        input_records.append((mode, *(v * factor if v is not None else None
+                                       for v, factor in zip(values, (1000, BAR, BAR, BAR**2)))))
+    input_review = gdi_mode_qc.assess(input_records, order=order, method=method,
+                                     threshold=params.get('input_mode_threshold', gdi_mode_qc.DEFAULT_THRESHOLD))
     plotted = {trace[0]: trace for trace in [*traces, *contextual_traces]}
     return Diagnosis(rows, active, order, signs, blocked, candidates, unresolved, special, comparable,
-                     windows, list(plotted.values()), evidence, proposals, unassigned, bool(ISOCHRONAL.search(method)))
+                     windows, list(plotted.values()), evidence, proposals, unassigned, bool(ISOCHRONAL.search(method)), input_review)
 
 
 def bends(pairs, active, relative):

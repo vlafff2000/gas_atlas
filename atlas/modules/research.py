@@ -311,9 +311,13 @@ class ResearchModule(Module):
             Param('diagnosis_dp2_pct', 'Значимое различие ΔP²', 'number', 10., minimum=1, maximum=50, unit='%',
                   section='Диагностика ГДИ', show_if={'view': 'gdi'},
                   help='Рабочий порог подсказки. Уточните по точности замеров. Близкие дебиты различаются не более чем на 7 %.'),
+            Param('input_mode_threshold', 'Порог отклонения режима ΔP²', 'number', 25., minimum=1, maximum=100, unit='%',
+                  section='Диагностика ГДИ', show_if={'view': 'gdi'},
+                  help='Рабочий порог входного контроля. Обратный ход отмечается при подтверждённом порядке строк или заданных интервалах.'),
             Param('variant', 'Вариант для принятия', 'choice', 'calculated', section='Режимы для ГДМ', show_if={'view': 'gdi'},
                   options=(Option('calculated', 'Подбор по действующим точкам'), Option('report', 'Коэффициенты отчёта'),
-                           Option('recommended', 'Подбор с учётом диагностики'), Option('manual', 'По выбранным режимам'),
+                           Option('screened', 'По входному контролю'), Option('screened_all', 'Все кондиционные'),
+                           Option('recommended', 'Подбор с учётом диагностики записей'), Option('manual', 'По выбранным режимам'),
                            Option('huber', stability.LABEL), Option('trace', 'Рзаб по записям, общее Рпл'))),
             Param('huber_pct', 'Порог Хьюбера', 'number', 5., minimum=0.1, maximum=50, unit='%',
                   section='Режимы для ГДМ', show_if={'view': 'gdi', 'variant': 'huber'},
@@ -429,7 +433,7 @@ class ResearchModule(Module):
         if context:
             result.notes.append(Note(context))
         preview = None
-        if params['variant'] in ('recommended', 'manual') or diagnosis.candidates and params['variant'] == 'calculated':
+        if params['variant'] in ('recommended', 'manual', 'screened', 'screened_all') or diagnosis.candidates and params['variant'] == 'calculated':
             try:
                 scope = params if params['variant'] != 'calculated' else {'variant': 'recommended'}
                 preview = diagnosis.selection(scope, threshold)
@@ -446,6 +450,10 @@ class ResearchModule(Module):
         comparison = []
         row = fit.iloc[0]
         fit_choices = fit_comparison.variants(diagnosis, params, row, threshold)
+        if params['variant'] in ('screened', 'screened_all') and preview is not None:
+            picked, screened_fit = preview
+            label = 'По входному контролю' if params['variant'] == 'screened' else 'Все кондиционные'
+            fit_choices.append(('screened', label, picked, screened_fit, 'Можно утвердить'))
         if params['variant'] == 'trace':
             try:
                 corrected, audit, segments = regime_pressure.calculate(data, diagnosis, params)
@@ -482,7 +490,7 @@ class ResearchModule(Module):
         if accepted:
             result.tables.append(Table('research-accepted', 'Последний принятый вариант', pd.DataFrame([{
                 'variant': {'huber': stability.LABEL, 'calculated': 'Подбор по точкам', 'report': 'Коэффициенты отчёта',
-                            'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам',
+                            'screened': 'По входному контролю', 'screened_all': 'Все кондиционные', 'recommended': 'Подбор с учётом диагностики', 'manual': 'По выбранным режимам',
                             'trace': ('Рзаб по записям, общее Рпл' if accepted.get('pressure_reservoir_source')
                                       else 'Ранее принятые Рпл по режимам')}.get(saved.get('variant'), ''),
                 'a': accepted['a'], 'b': accepted['b'], 'r2': accepted['r2'],
@@ -527,7 +535,7 @@ class ResearchModule(Module):
         if points.empty:
             raise ParamError('Все точки исследования исключены.')
         threshold = data.settings.get('r2_threshold', .95)
-        diagnostic = params['variant'] in ('recommended', 'manual')
+        diagnostic = params['variant'] in ('recommended', 'manual', 'screened', 'screened_all')
         diagnosis = diagnostics.diagnose(original, data, params)
         from_traces = params['variant'] == 'trace'
         if from_traces:
@@ -567,6 +575,13 @@ class ResearchModule(Module):
             accepted['gdm_note'] = ('Исходный вариант сохранён для сверки. Для ГДМ проверьте противоречивые режимы '
                                     'и примите подбор с учётом диагностики или по выбранным режимам.')
         if diagnostic:
-            accepted['mode_review'] = [{'mode': n, 'included': n in points.index, 'point_id': point['_point_id'],
-                                        'findings': diagnosis.signs[n]} for n, point in diagnosis.rows.iterrows()]
+            input_audit = {mode.number: mode for mode in diagnosis.input_review} if params['variant'].startswith('screened') else {}
+            accepted['mode_review'] = []
+            for n, point in diagnosis.rows.iterrows():
+                audit = input_audit.get(n)
+                accepted['mode_review'].append({
+                    'mode': n, 'included': n in points.index, 'point_id': point['_point_id'],
+                    'findings': [*diagnosis.signs[n], *(audit.notes if audit else [])],
+                    **({'branch': audit.branch, 'residual_pct': audit.residual_pct} if audit else {}),
+                })
         return {**params, 'research': key, 'accepted': accepted}
