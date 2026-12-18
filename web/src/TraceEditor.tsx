@@ -33,6 +33,8 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
   const [reservoir, setReservoir] = useState<string>()
   const indicators = result.charts.filter((chart) => chart.id.startsWith('trace-indicator-'))
   const selectedMode = typeof selected === 'number' ? draft.modes[selected]?.name : undefined
+  const reference = result.charts[0].series.find((series) => series.name.startsWith('Рпл · статическое'))
+  const referencePressure = typeof reference?.y[0] === 'number' ? reference.y[0] : undefined
   const recordedMarks = useMemo(
     () =>
       result.charts[0].series
@@ -60,6 +62,10 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
       max = Math.max(max, Number(values[i]))
     })
     if (!isFinite(min)) return null
+    if (referencePressure !== undefined) {
+      min = Math.min(min, referencePressure)
+      max = Math.max(max, referencePressure)
+    }
     if (max === min) {
       max += 0.5
       min -= 0.5
@@ -75,8 +81,9 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
       path += (move ? 'M' : 'L') + x(t).toFixed(2) + ' ' + (238 - (160 * (Number(values[i]) - min)) / (max - min)).toFixed(2)
       move = false
     })
-    return { path, min, max }
-  }, [series, times, zoom])
+    const referenceY = referencePressure === undefined ? undefined : 238 - (160 * (referencePressure - min)) / (max - min)
+    return { path, min, max, referenceY }
+  }, [series, times, zoom, referencePressure])
   if (!(last > first)) return null
   const edit = (patch: Partial<Draft>) => {
     warn('')
@@ -311,6 +318,23 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
                 )
               )
             })}
+          {plot?.referenceY !== undefined && reference && referencePressure !== undefined && (
+            <g aria-label="Рпл · статическое давление" pointerEvents="none">
+              <line
+                x1="62"
+                x2="968"
+                y1={plot.referenceY}
+                y2={plot.referenceY}
+                stroke="var(--trace-reservoir)"
+                strokeWidth="2"
+                strokeDasharray="8 5"
+              />
+              <text x="962" y={plot.referenceY - 6} textAnchor="end" className="trace-reservoir-label">
+                Рпл {referencePressure.toLocaleString('ru', { maximumFractionDigits: 3 })} бар
+                {reference.name.endsWith('(изб.)') ? ' (изб.)' : ''}
+              </text>
+            </g>
+          )}
           {plot && <path d={plot.path} stroke="var(--accent-strong)" fill="none" strokeWidth="2.4" pointerEvents="none" />}
           {plot &&
             !pending &&
@@ -404,6 +428,10 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
             <p>
               Для графиков депрессии нужны Рпл и забойные давления. До пересчёта устьевой записи показано измеренное давление
               от Q.
+              {!!params.trace_pr &&
+                !reference &&
+                !result.charts[0].title.includes('забой') &&
+                ' Линия Рпл появится на графике давления на глубине после пересчёта.'}
             </p>
           </div>
         )}

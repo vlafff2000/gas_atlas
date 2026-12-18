@@ -250,6 +250,8 @@ def recorder_modes(result, trace, location, params, record, source_chart, raw_pr
         rows.append(dict(mode=label, q=q, pb=pb, dp2=dp2))
     if not rows:
         return
+    dates = pd.DatetimeIndex([date for series in chart.series for date in (series.x[0], series.x[-1])])
+    signals.add_reservoir_reference(chart, dates, pr)
     result.charts.append(chart)
     points = pd.DataFrame(rows)
     result.tables.append(Table('trace-bottom', 'Медиана Рзаб на конце рабочего интервала', points, [
@@ -281,7 +283,7 @@ def recorder_modes(result, trace, location, params, record, source_chart, raw_pr
 
 
 def used_points(label, dates, values):
-    return Series(f'Учтённые замеры · {label}', dates, values, 'points',
+    return Series(f'Учтённые замеры · {label}', dates.to_numpy(), values.to_numpy(), 'points',
                   color='#d97706', tooltip='Замер входит в медиану давления режима')
 
 

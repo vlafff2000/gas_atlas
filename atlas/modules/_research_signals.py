@@ -146,6 +146,17 @@ def pressure_series(name, clean, gaps):
     return Series(name, x, y, 'line', markers=len(y) < 70)
 
 
+def add_reservoir_reference(chart, dates, absolute_pr, *, gauge_offset=0):
+    """Рпл на шкале записи или пересчитанного забойного давления."""
+    if absolute_pr <= 0 or len(dates) < 2:
+        return
+    pressure = absolute_pr - gauge_offset
+    scale = 'изб.' if gauge_offset else 'абс.'
+    chart.series.append(Series(f'Рпл · статическое ({scale})', [dates.min(), dates.max()],
+                               [pressure, pressure], 'line', dashed=True,
+                               color='#7c3aed', width=2))
+
+
 def temporal(data, params):
     found = dict(records(data, D.GDI_TRACE, params['well']))
     raw = found.get(params['record'] or next(iter(found), ''))
@@ -210,6 +221,12 @@ def temporal(data, params):
         flagged = clean[repeats]
         chart.series.append(Series('Одинаковые показания подряд', flagged.date, flagged.pressure_bar, 'points',
                                    color='#c0392b', tooltip='Проверьте прибор и фазу исследования'))
+    if location == 'забой':
+        if absolute or params['atmosphere'] > 0:
+            add_reservoir_reference(chart, clean.date, params['trace_pr'],
+                                    gauge_offset=0 if absolute else params['atmosphere'])
+        elif params['trace_pr'] > 0:
+            result.notes.append(Note('Для отметки Рпл на избыточной забойной записи задайте атмосферное давление.'))
     result.charts.append(chart)
     if params['view'] in ('trace', 'buildup') and not clean.empty:
         recovery_candidates(result, clean, gaps, params)
@@ -361,6 +378,7 @@ def pressure_result(result, values, record, params):
     chart = Chart(f'trace-pressure-{record}', 'Давление сухого газа на заданной глубине',
                   Axis('Время UTC', scale='time'), Axis('Давление (абс.)', 'бар'))
     chart.series.append(Series('Расчётное давление', values.date.to_numpy(), values.calculated_bar.to_numpy(), 'points'))
+    add_reservoir_reference(chart, values.loc[values.calculated_bar.notna(), 'date'], params['trace_pr'])
     result.charts.append(chart)
 
 

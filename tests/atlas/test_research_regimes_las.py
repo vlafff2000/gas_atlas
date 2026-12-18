@@ -139,7 +139,7 @@ def test_indicator_preview_highlights_exact_median_samples(tmp_path):
         diagrams = [c for c in body['charts'] if c['id'].startswith('trace-indicator-')]
         assert len(diagrams) == 3
         assert diagrams[0]['series'][0]['x'] == [100, 150, 200]
-        marks = body['charts'][0]['series'][-3:]
+        marks = [s for s in body['charts'][0]['series'] if s['name'].startswith('Учтённые замеры')]
         assert all(len(s['x']) == 5 for s in marks)
         for highlight, depression in zip(marks, diagrams[0]['series'][0]['y']):
             assert depression == 100 - float(pd.Series(highlight['y']).median())
@@ -150,5 +150,40 @@ def test_indicator_preview_highlights_exact_median_samples(tmp_path):
         assert response.status_code == 200, response.text
         charts = response.json()['charts']
         actual = next(c for c in charts if c['id'].startswith('trace-pressure-'))
-        assert actual['series'][-1]['x'] == charts[0]['series'][-1]['x']
+        raw_marks = next(s for s in charts[0]['series'] if s['name'] == 'Учтённые замеры · Отбор')
+        depth_marks = next(s for s in actual['series'] if s['name'] == raw_marks['name'])
+        assert depth_marks['x'] == raw_marks['x']
         assert len([c for c in charts if c['id'].startswith('trace-indicator-')]) == 3
+
+
+def test_reservoir_reference_matches_pressure_datum(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.store.create('Статическое давление')
+    with TestClient(create_app(projects)) as client:
+        for location, reference, expected in (
+            ('downhole', 'absolute', 100),
+            ('downhole', 'gauge', 99),
+            ('annulus', 'absolute', None),
+        ):
+            upload = dict(name=f'{location}-{reference}.csv', well='17', origin='2025-01-01T10:00:00',
+                          unit='bar', reference=reference, location=location)
+            reply = client.post(f'/api/projects/{pid}/import/research-file', params=upload,
+                                content=b'elapsed_s;pressure\n0;70\n60;71\n120;72\n')
+            assert reply.status_code == 200, reply.text
+            params = dict(view='trace', record=reply.json()['record'], trace_pr=100, atmosphere=1)
+            if location == 'annulus':
+                params.update(trace_convert=True, hydrostatic_confirm=True, depth_tvd=500,
+                              gas_gravity=.6, z_factor=.9, pressure_method='static')
+            result = client.post('/api/modules/research/run', json=dict(project=pid, params=params))
+            assert result.status_code == 200, result.text
+            charts = result.json()['charts']
+            marks = [s for s in charts[0]['series'] if s['name'].startswith('Рпл · статическое')]
+            if expected is None:
+                assert not marks
+                depth = next(c for c in charts if c['id'].startswith('trace-pressure-'))
+                marks = [s for s in depth['series'] if s['name'].startswith('Рпл · статическое')]
+                expected = 100
+            assert len(marks) == 1
+            assert marks[0]['y'] == [expected, expected]
+            assert marks[0]['dashed']
+            assert marks[0]['x'] == ['2025-01-01T10:00:00', '2025-01-01T10:02:00']
