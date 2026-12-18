@@ -31,6 +31,8 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
   const [error, warn] = useState('')
   const [hover, inspect] = useState<number>()
   const [reservoir, setReservoir] = useState<string>()
+  const [atmosphere, setAtmosphere] = useState<string>()
+  const gauge = result.charts[0].y.label.includes('изб.')
   const indicators = result.charts.filter((chart) => chart.id.startsWith('trace-indicator-'))
   const selectedMode = typeof selected === 'number' ? draft.modes[selected]?.name : undefined
   const reference = result.charts[0].series.find((series) => series.name.startsWith('Рпл · статическое'))
@@ -180,7 +182,7 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
       </g>
     )
   }
-  const pending = !!changes || reservoir !== undefined
+  const pending = !!changes || reservoir !== undefined || atmosphere !== undefined
   return (
     <section className="trace-edit" aria-label="Разметка записи давления">
       <div className="trace-row">
@@ -240,6 +242,16 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
         </span>
         <b>{hover != null ? stamp(hover) : ''}</b>
       </div>
+      {gauge && <div className="trace-atmosphere">
+        <label>Атмосферное давление, кгс/см²
+          <input aria-label="Атмосферное давление, кгс/см²" inputMode="decimal"
+            value={atmosphere ?? (Number(params.atmosphere) > 0
+              ? String(Number((Number(params.atmosphere) / 0.980665).toFixed(6))) : '')}
+            onChange={(event) => setAtmosphere(event.target.value)} />
+        </label>
+        <span>Абсолютное давление = показание манометра + атмосферное давление. Задайте его для пересчёта и нажмите «Применить и пересчитать».</span>
+        {!params.atmosphere && atmosphere === undefined && <strong>Атмосферное давление не задано</strong>}
+      </div>}
       <div className="trace-indicator-layout">
         <svg
           viewBox="0 0 1000 290"
@@ -611,7 +623,12 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
             try {
               const pr = reservoir === undefined ? Number(params.trace_pr || 0) : Number(reservoir.trim().replace(',', '.'))
               if (!Number.isFinite(pr) || pr < 0 || pr > 3000) throw Error('Укажите Рпл от 0 до 3000 бар.')
-              save(applyDraft({ ...params, trace_pr: pr }, draft))
+              const atmosphericPressure = atmosphere === undefined ? Number(params.atmosphere || 0)
+                : Number(atmosphere.trim().replace(',', '.')) * 0.980665
+              if (!Number.isFinite(atmosphericPressure) || atmosphericPressure < 0 || atmosphericPressure > 2)
+                throw Error('Атмосферное давление должно быть от 0 до 2,039 кгс/см².')
+              save(applyDraft({ ...params, trace_pr: pr, atmosphere: atmosphericPressure }, draft))
+              setAtmosphere(undefined)
               setReservoir(undefined)
               setDraft(undefined)
             } catch (e) {
@@ -627,6 +644,7 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
             onClick={() => {
               setDraft(undefined)
               setReservoir(undefined)
+              setAtmosphere(undefined)
               select(0)
               choose(undefined)
               warn('')

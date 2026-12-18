@@ -874,7 +874,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
                 computed.current?.regime_mode, computed.current?.regime_windows, computed.current?.trace_rates,
                 computed.current?.shut_in, computed.current?.shut_end, computed.current?.trace_recovery,
                 computed.current?.horner_from_s, computed.current?.horner_to_s, computed.current?.use_horner,
-                computed.current?.regime_pressure_delta, computed.current?.regime_min_minutes])}
+                computed.current?.regime_pressure_delta, computed.current?.regime_min_minutes, computed.current?.atmosphere])}
                 result={result} params={params} save={changeParams} />
               {params.view === 'trace' && !!params.trace_convert && params.pressure_method === 'two_sections' &&
                 <div className="toolbar">{stagePick ? <>

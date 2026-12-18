@@ -152,3 +152,19 @@
   paint-order: stroke;
   font-weight: bold;
 }
+.trace-atmosphere {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: var(--head-bg);
+  color: var(--ink);
+  font-size: 14px;
+}
+.trace-atmosphere label { font-weight: bold; }
+.trace-atmosphere input { width: 90px; }
+.trace-atmosphere strong { color: var(--warn); font-size: 14px; }
