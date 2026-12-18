@@ -15,6 +15,7 @@ def propose_boundaries(frame, pressure_delta, min_seconds):
     """
     pressure = frame.pressure_bar.to_numpy(dtype=float)
     channels = [(pressure, pressure_delta)]
+    q = None
     if 'q_thousand_m3_day' in frame and frame.q_thousand_m3_day.notna().sum() >= 6:
         q = frame.q_thousand_m3_day.to_numpy(dtype=float)
         q_delta = max(float(np.nanmax(np.abs(q))) * .05, .01)
@@ -25,6 +26,7 @@ def propose_boundaries(frame, pressure_delta, min_seconds):
     if size < 6:
         return []
     strength = np.zeros(size)
+    rate_edges = np.zeros(size, dtype=bool)
     for signal, threshold in channels:
         windows = np.lib.stride_tricks.sliding_window_view(signal, 3)
         medians = np.median(windows, axis=1)
@@ -33,14 +35,29 @@ def propose_boundaries(frame, pressure_delta, min_seconds):
         shift = np.abs(medians[3:] - medians[:-3]) / threshold
         quiet = (support[3:] <= threshold) & (support[:-3] <= threshold)
         score = np.where(quiet & (shift >= 1) & (jumps >= .6), shift, 0)
+        if signal is q:
+            rate_edges[3:size-2] = score > 0
         strength[3:size-2] = np.maximum(strength[3:size-2], np.nan_to_num(score))
     seconds = (frame.date - frame.date.iloc[0]).dt.total_seconds().to_numpy()
+    # Плавный переход между полками. Ищем начало направленного
+    # изменения сглаженного P, а не каждую точку длинного фронта.
+    smooth = pd.Series(pressure).rolling(3, center=True, min_periods=2).median().to_numpy()
+    step = np.diff(smooth)
+    active = np.sign(step) * (np.abs(step) >= pressure_delta / 30)
+    edges = np.flatnonzero(np.diff(np.r_[0, active, 0]))
+    for a, b in zip(edges, edges[1:]):
+        if not active[a] or b - a < 2 or a < 2:
+            continue
+        change = abs(smooth[b] - smooth[a])
+        if change >= pressure_delta and np.ptp(smooth[a-2:a+1]) < pressure_delta / 2:
+            strength[a+1] = max(strength[a+1], change / pressure_delta)
     candidates = np.flatnonzero(strength > 0)
     # Сильнейшая точка в окрестности, затем соблюдение минимальной длительности.
     # Массив допустимости ограничивает работу при длинной шумной записи.
     allowed = (seconds >= min_seconds) & (seconds[-1] - seconds >= min_seconds)
     chosen = []
-    for i in candidates[np.argsort(-strength[candidates], kind='stable')]:
+    # Измеренная ступень Q важнее запаздывающей реакции давления.
+    for i in candidates[np.lexsort((-strength[candidates], ~rate_edges[candidates]))]:
         if allowed[i]:
             chosen.append(i)
             lo = seconds.searchsorted(seconds[i] - min_seconds, side='right')
@@ -122,7 +139,7 @@ def add_regimes(result, chart, frame, gaps, params):
         result.notes.append(Note('В указанных интервалах нет измерений.'))
         return
     if mode == 'auto':
-        result.notes.append(Note('Границы предложены по устойчивым скачкам давления или измеренного расхода. '
+        result.notes.append(Note('Предварительные границы по изменению давления, расхода или раскрытия КРУ. '
                                  'Сверьте кандидаты с журналом и подтвердите границы вручную.'))
     rows = []
     for label, part in pieces:
@@ -146,3 +163,50 @@ def add_regimes(result, chart, frame, gaps, params):
         Column('pressure_at_q', 'P в момент Q', 'бар', 3, 'number'), Column('state', 'По записи давления')],
         note='Пропуски разделяют интервалы. Критерии применены к последнему участку по доступным замерам. '
              'Условная стабилизация давления не подтверждает установившийся приток.', collapsed=True))
+
+
+def recovery_candidates(result, frame, gaps, params):
+    """Только гипотезы остановки. Не подставляем их в интерпретацию."""
+    rows = []
+    delta = params['regime_pressure_delta']
+    duration = params['regime_min_minutes'] * 60
+    for _, block in frame.groupby(gaps.cumsum(), sort=False):
+        if len(block) < 6:
+            continue
+        p = block.pressure_bar.to_numpy(dtype=float)
+        q = (block.q_thousand_m3_day.to_numpy(dtype=float) if 'q_thousand_m3_day' in block
+             else np.full(len(p), np.nan))
+        starts = set(propose_boundaries(block, delta, duration))
+        # При измеренном Q отметка остановки точнее скачка давления.
+        stops = set(np.flatnonzero((q[:-1] > 0) & (q[1:] == 0)) + 1)
+        limit = len(p)
+        ends = {}
+        for i in sorted(starts | stops, reverse=True):
+            ends[i] = limit
+            if i in stops or np.median(p[i:i+3]) < np.median(p[i-3:i]):
+                limit = i
+        flow_indices = np.flatnonzero(np.isfinite(q) & (q != 0))
+        for i in sorted(ends):
+            if rows and block.date.iloc[i] <= rows[-1]['end']:
+                continue
+            before = np.median(p[max(0, i-3):i])
+            if i not in stops and np.median(p[i:i+3]) <= before:
+                continue
+            until = ends[i]
+            flow = flow_indices.searchsorted(i)
+            if flow < len(flow_indices):
+                until = min(until, flow_indices[flow])
+            if until - i < 4:
+                continue
+            lo, hi = block.date.iloc[i], block.date.iloc[until-1]
+            rise = np.median(p[until-3:until]) - before
+            if (hi - lo).total_seconds() < duration or rise < delta:
+                continue
+            rows.append(dict(start=lo, end=hi, rise=rise,
+                             reason='Q снизился до нуля, давление выросло' if i in stops
+                             else 'Рост давления, проверьте остановку по журналу'))
+    if rows:
+        result.tables.append(Table('recovery-candidates', 'Возможные интервалы КВД', pd.DataFrame(rows), [
+            Column('start', 'Начало UTC', kind='date'), Column('end', 'Конец UTC', kind='date'),
+            Column('rise', 'Рост давления', 'бар', 3, 'number'), Column('reason', 'Признак')],
+            collapsed=True, note='Рост давления может соответствовать снижению дебита без остановки.'))

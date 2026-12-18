@@ -27,6 +27,7 @@ import type { WellFilter as WellFilterValue } from './api_wells'
 import { PassportPage } from './PassportPage'
 import { GaugeInputs } from './GaugeInputs'
 import { GasPassport } from './GasPassport'
+import { TraceEditor } from './TraceEditor'
 import { ResearchImport } from './ResearchImport'
 import { FundPage } from './FundPage'
 import { TableView } from './TableView'
@@ -403,7 +404,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
   const [excludeMode, setExcludeMode] = useState(false)
   const [researchPoint, setResearchPoint] = useState<string | null>(null)
   const [stageMode, setStageMode] = useState('1')
-  const [stagePick, setStagePick] = useState<{ start?: number; kind?: "mode" | "recovery" | "flow" } | null>(null)
+  const [stagePick, setStagePick] = useState<{ start?: number; kind?: "flow" } | null>(null)
   const research = spec.id === 'research'
   useShared(research ? `research:${project.id}` : '', research ? params : null, next => {
     if (research && next) setParams(next)
@@ -581,21 +582,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
     const format = (value: number) => new Date(value).toISOString().slice(0, 19).replace('T', ' ')
     if (params.view === 'trace') {
       const start = format(first), end = format(second)
-      if (stagePick.kind === 'recovery') changeParams({ ...params, trace_recovery: true, trace_depth_recovery: false, shut_in: start, shut_end: end, horner_confirm: false })
-      else if (stagePick.kind === 'flow') changeParams({ ...params, flow_from: start, flow_to: end, flow_confirm: false })
-      else {
-        const lines = params.regime_mode === 'manual' ? String(params.regime_windows || '').split('\n').filter(Boolean) : []
-        if (lines.some(line => {
-          const [, from = '', to = ''] = line.split(';').map(field => field.trim().replace(' ', 'T'))
-          return Date.parse(from + 'Z') < second && Date.parse(to + 'Z') > first
-        })) {
-          setToast({ text: 'Интервал пересекается с размеченным режимом.', undo: false })
-          return
-        }
-        const windows = [...lines, `Режим ${lines.length + 1}; ${start}; ${end}`].join('\n')
-        if (windows.length > 5000) { setToast({ text: 'Превышен лимит разметки в 5000 символов.', undo: false }); return }
-        changeParams({ ...params, regime_mode: 'manual', regime_windows: windows })
-      }
+      changeParams({ ...params, flow_from: start, flow_to: end, flow_confirm: false })
       setStagePick(null)
       return
     }
@@ -745,7 +732,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
       <ChartKinds spec={spec} values={params} onChange={changeParams} />
       {research && (params.view !== 'trace'
         ? <button type="button" className="quiet" onClick={() => changeParams({ ...params, view: 'trace' })}>ГДИ по манометрам</button>
-        : <p>Выберите запись или загрузите файл. Проверьте границы режимов на первом графике. Включите пересчёт на глубину и при наличии остановки выделите КВД.</p>)}
+        : <p>Выберите запись или загрузите файл. Проверьте цветные интервалы на записи, внесите расходы и нажмите «Применить и пересчитать».</p>)}
       {research && <details className="study-import"><summary>Загрузить записи, отчёты или LAS</summary><ResearchImport key={project.id} project={project.id}
         view={String(params.view)} well={String(params.well ?? '')} onProject={(updated, well, record, target, inputs) => {
           onProject(updated)
@@ -800,20 +787,6 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
             </select>
           </label>
         )}
-        {research && params.view === 'trace' && params.regime_mode === 'auto' && status.kind === 'done' &&
-          result?.tables.some(t => t.id === 'trace-regime-analysis') && (
-          <button type="button" className="quiet" onClick={() => {
-            const found = result.tables.find(t => t.id === 'trace-regime-analysis')
-            if (!found) return
-            const [names, starts, ends] = found.rows
-            const lines = names.flatMap((name, i) => starts[i] === ends[i] ? [] : [`${name}; ${starts[i]}; ${ends[i]}`])
-            const manual = lines.join('\n')
-            if (manual.length > 5000) {
-              setToast({ text: 'Слишком много интервалов для переноса одним полем. Скопируйте нужные строки из таблицы.', undo: false })
-              return
-            }
-            changeParams({ ...params, regime_mode: 'manual', regime_windows: manual })
-          }}>Править предложенные границы</button>)}
         {research && <button type="button" className="quiet" onClick={() => openSecondWindow(spec.id)}>В отдельное окно</button>}
         <UndoButtons undo={pageUndo} />
         {result && spec.save_label && (!research || (params.view === 'gdi' && status.kind === 'done' && result.charts.length > 0)) && <button type="button" className="quiet" onClick={saveView}>{spec.save_label}</button>}
@@ -895,18 +868,20 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
               </select>
             </label>
           })}
-          {research && params.view === 'trace' && status.kind === 'done' && result.charts.length > 0 &&
-            <div className="toolbar">
-              {stagePick ? <>
-                <strong role="status">Нажмите на первом графике {stagePick.start === undefined ? 'начало' : 'конец'} интервала · UTC</strong>
-                <button type="button" className="quiet" onClick={() => setStagePick(null)}>Отмена</button>
-              </> : <>
-                <button type="button" onClick={() => { setPage(1); setStagePick({ kind: 'mode' }) }}>{params.regime_mode === 'manual' ? 'Добавить режим' : 'Разметить режимы вручную'}</button>
-                <button type="button" className="quiet" onClick={() => { setPage(1); setStagePick({ kind: 'recovery' }) }}>Выделить КВД</button>
-                {!!params.trace_convert && params.pressure_method === 'two_sections' &&
-                  <button type="button" className="quiet" onClick={() => { setPage(1); setStagePick({ kind: 'flow' }) }}>Интервал постоянного Q</button>}
-              </>}
-            </div>}
+          {research && (params.view === 'trace' || params.view === 'buildup') && (status.kind === 'done' || status.kind === 'running') &&
+            result.charts[0]?.id.startsWith('trace-') && result.charts[0].series.length > 0 && <>
+              <TraceEditor key={JSON.stringify([result.charts[0].id, result.revision, params.view,
+                computed.current?.regime_mode, computed.current?.regime_windows, computed.current?.trace_rates,
+                computed.current?.shut_in, computed.current?.shut_end, computed.current?.trace_recovery,
+                computed.current?.horner_from_s, computed.current?.horner_to_s, computed.current?.use_horner,
+                computed.current?.regime_pressure_delta, computed.current?.regime_min_minutes])}
+                result={result} params={params} save={changeParams} />
+              {params.view === 'trace' && !!params.trace_convert && params.pressure_method === 'two_sections' &&
+                <div className="toolbar">{stagePick ? <>
+                  <strong role="status">Нажмите на первом графике ниже {stagePick.start === undefined ? 'начало' : 'конец'} интервала · UTC</strong>
+                  <button className="quiet" onClick={() => setStagePick(null)}>Отмена</button>
+                </> : <button className="quiet" onClick={() => { setPage(1); setStagePick({ kind: 'flow' }) }}>Интервал постоянного Q</button>}</div>}
+            </>}
           <CommandBar result={result} project={project.id} onDone={text => exclusionDone(text, false)} onError={text => setToast({ text, undo: false })} />
           {research && params.view === 'gdi' && status.kind === 'done' &&
             (result.tables.some(table => table.id === 'research-stage-proposals') || result.charts.some(chart => chart.id.includes('-trace-'))) && (
