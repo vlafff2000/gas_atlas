@@ -247,6 +247,10 @@ def temporal(data, params):
         if any(c.id == f'buildup-{record}' for c in result.charts):
             chart.events.append(Event(utc(params['shut_in']), 'КВД', 'regime',
                                       x_end=utc(params['shut_end']) if params['shut_end'] else None))
+    if combined and not (params.get('trace_convert') and params['regime_mode'] == 'manual'
+                         and params['trace_rates'].strip()):
+        from ._research_regime_pressure import preview_recorded_modes
+        preview_recorded_modes(result, chart, (clean, gaps), params, record, bottomhole=absolute and location == 'забой')
     if params['view'] == 'pressure_trace' or combined and params.get('trace_convert'):
         if absolute:
             inlet = clean.pressure_bar
@@ -261,7 +265,8 @@ def temporal(data, params):
                 result.notes.append(Note('Нельзя использовать шлейф как устье.', level='warning'))
                 return result
             try:
-                recorder_modes(result, (clean.assign(pressure_bar=inlet), gaps), str(raw.location.iloc[0]), params, record)
+                recorder_modes(result, (clean.assign(pressure_bar=inlet), gaps), str(raw.location.iloc[0]), params, record,
+                               chart, clean.pressure_bar)
             except ValueError as exc:
                 result.notes.append(Note(f'Проверьте интервалы и дебиты (название; Q). {exc}', level='warning'))
             for c in result.charts:

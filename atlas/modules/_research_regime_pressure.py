@@ -52,7 +52,7 @@ def at_depth(part, location, flowing, q, params):
     return pd.Series(pressure, index=part.index)
 
 
-def sample(trace, window, location, q, params, *, flowing):
+def mode_samples(trace, window, q, params, *, flowing):
     begin, end = window
     clean, gaps = trace
     part = clean[clean.date.ge(begin) & clean.date.lt(end)].copy()
@@ -66,15 +66,22 @@ def sample(trace, window, location, q, params, *, flowing):
         raise ParamError('В интервале остановки записан ненулевой расход.')
     if flowing and not all(value > 0 and close_rate(q, value) for value in rates):
         raise ParamError('Дебит записи меняется или расходится с расходом режима.')
+    return part, tail.index
+
+
+def sample(trace, window, location, q, params, *, flowing):
+    begin, end = window
+    part, tail_index = mode_samples(trace, window, q, params, flowing=flowing)
+    gaps = trace[1]
     part['pressure_bar'] = at_depth(part, location, flowing, q, params)
     part['pressure_bar'] = part.pressure_bar.where(np.isfinite(part.pressure_bar))
-    tail = part.loc[tail.index]
+    tail = part.loc[tail_index]
     if tail.pressure_bar.isna().any():
         raise ParamError('Для части замеров на конце интервала не рассчитано давление на глубине.')
     info = describe(tail, '', begin, end, params)
     if not flowing and info['state'] != 'Условная стабилизация':
         raise ParamError('Остановка не достигла заданных порогов стабилизации давления.')
-    return float(info['tail_median']), tail.date.iloc[-1], part, gaps.loc[part.index]
+    return float(info['tail_median']), tail.date.iloc[-1], part, gaps.loc[part.index], tail_index
 
 
 def reservoir_pressure(diagnosis, sources, flow_name, params):
@@ -101,7 +108,7 @@ def reservoir_pressure(diagnosis, sources, flow_name, params):
     raw = sources.get(name)
     if raw is None:
         raise ParamError('Выберите запись статики для этой скважины.')
-    value, stamp, series, gaps = sample(read_trace(raw, params), window, str(raw.location.iloc[0]), 0, params, flowing=False)
+    value, stamp, series, gaps, _ = sample(read_trace(raw, params), window, str(raw.location.iloc[0]), 0, params, flowing=False)
     return value, name, stamp, ('Давление в статике', series, gaps)
 
 
@@ -137,7 +144,7 @@ def calculate(data, diagnosis, params):
         messages = [reservoir_error] if reservoir_error else []
         if work is not None:
             try:
-                pb, stamp, series, gaps = sample(flow_trace, work, flow_loc, point.q, params, flowing=True)
+                pb, stamp, series, gaps, _ = sample(flow_trace, work, flow_loc, point.q, params, flowing=True)
                 audit.update(p_bh=pb, work_stamp=stamp)
                 segments.append((f'Рзаб · режим {mode}', series, gaps))
             except ParamError as exc:
@@ -206,7 +213,7 @@ def add_results(result, audit, segments, study_id):
         result.charts.append(chart)
 
 
-def recorder_modes(result, trace, location, params, record):
+def recorder_modes(result, trace, location, params, record, source_chart, raw_pressure):
     """Расчёт по подтверждённым окнам без обязательного отчёта ГДИ."""
     from ..contract import Note, Stat
 
@@ -232,11 +239,13 @@ def recorder_modes(result, trace, location, params, record):
             continue
         q = rates[label]
         try:
-            pb, _, series, gaps = sample(trace, (start, end), location, q, params, flowing=True)
+            pb, _, series, _, used = sample(trace, (start, end), location, q, params, flowing=True)
         except ParamError as exc:
             result.notes.append(Note(f'{label} · {exc}', level='warning'))
             continue
         chart.series.append(Series(label, series.date.to_numpy(), series.pressure_bar.to_numpy(), 'points'))
+        source_chart.series.append(used_points(label, series.loc[used].date, raw_pressure.loc[used]))
+        chart.series.append(used_points(label, series.loc[used].date, series.loc[used].pressure_bar))
         dp2 = (pr - pb) * (pr + pb) if pr > pb > 0 else None
         rows.append(dict(mode=label, q=q, pb=pb, dp2=dp2))
     if not rows:
@@ -246,13 +255,10 @@ def recorder_modes(result, trace, location, params, record):
     result.tables.append(Table('trace-bottom', 'Медиана Рзаб на конце рабочего интервала', points, [
         Column('mode', 'Режим'), Column('q', 'Q', 'тыс. м³/сут', kind='number'),
         Column('pb', 'Рзаб, абс.', 'бар', kind='number'), Column('dp2', 'Рпл² − Рзаб²', 'бар²', kind='number')]))
+    curves = indicator_charts(result, points, record, 'Рзаб, абс.', pr)
     if points.dp2.isna().any() or len(points) != len(rates):
         result.notes.append(Note('Для подбора нужны все указанные режимы и общее Рпл выше каждого Рзаб.', level='warning'))
         return
-    curve = Chart(f'trace-indicator-{record}', 'Индикаторная диаграмма по записи',
-                  Axis('Q', 'тыс. м³/сут'), Axis('Рпл² − Рзаб²', 'бар²'))
-    curve.series.append(Series('Режимы', points.q, points.dp2, 'points'))
-    result.charts.append(curve)
     distinct = []
     for q in sorted(points.q):
         if not distinct or not close_rate(q, distinct[-1]):
@@ -265,6 +271,89 @@ def recorder_modes(result, trace, location, params, record):
         result.notes.append(Note('Не удалось подобрать физически допустимую кривую.', level='warning'))
         return
     x = np.linspace(0, points.q.max(), 100)
-    curve.series.append(Series('AQ + BQ²', x, a*x + b*x*x, 'line'))
+    for curve, y in zip(curves, (pr - np.sqrt(np.maximum(0, pr**2 - a*x - b*x*x)),
+                                  a*x + b*x*x, a + b*x)):
+        if curve.id.startswith('trace-indicator-dp-'):
+            y = np.where(pr**2 >= a*x + b*x*x, y, np.nan)
+        curve.series.append(Series('Аппроксимация', x, y, 'line'))
     result.summary.extend([Stat('A · бар² / (тыс. м³/сут)', f'{a:.6g}'),
                            Stat('B · бар² / (тыс. м³/сут)²', f'{b:.6g}'), Stat('R²', f'{score:.4f}')])
+
+
+def used_points(label, dates, values):
+    return Series(f'Учтённые замеры · {label}', dates, values, 'points',
+                  color='#d97706', tooltip='Замер входит в медиану давления режима')
+
+
+def indicator_charts(result, points, record, pressure_label, pr=None):
+    """Режимные точки доступны и при недостаточном числе Q для аппроксимации."""
+    axes = [('pressure', pressure_label, 'бар', points.pb)]
+    if pr is not None:
+        axes = [
+            ('dp', 'Депрессия ΔP', 'бар', (pr - points.pb).where(points.dp2.notna())),
+            ('dp2', 'Рпл² − Рзаб²', 'бар²', points.dp2),
+            ('dp2-q', '(Рпл² − Рзаб²) / Q', 'бар²/(тыс. м³/сут)', points.dp2 / points.q),
+        ] if points.dp2.notna().any() else axes
+    curves = []
+    for key, label, unit, y in axes:
+        chart = Chart(f'trace-indicator-{record}' if key == 'dp2' else f'trace-indicator-{key}-{record}', f'{label} от расхода',
+                      Axis('Q', 'тыс. м³/сут'), Axis(label, unit))
+        chart.series.append(Series('Режимные точки', points.q, y, 'points',
+                                   ids=points['mode'].tolist(), labels=points['mode'].tolist(), color='#d97706'))
+        result.charts.append(chart)
+        curves.append(chart)
+    return curves
+
+
+def preview_recorded_modes(result, chart, trace, params, record, *, bottomhole):
+    """Предварительная медиана записи. Устьевое давление подписываем как измеренное."""
+    from ..contract import Note
+
+    clean, _ = trace
+    mode = params['regime_mode']
+    table = next((t for t in result.tables if t.id in ('trace-regime-analysis', 'trace-regimes')), None)
+    if table is None:
+        return
+    try:
+        if mode == 'manual':
+            windows = manual_windows(params['regime_windows'])
+            rates = {label.strip(): float(q.strip().replace(',', '.'))
+                     for label, q in (line.split(';') for line in params['trace_rates'].splitlines() if line.strip())}
+        else:
+            windows = [(row.regime if mode == 'file' else f'Режим {i}', row.start, row.end)
+                       for i, row in enumerate(table.frame.itertuples(), 1)]
+            rates = {}
+    except (ValueError, AttributeError):
+        return
+    rows = []
+    pr = params['trace_pr'] if bottomhole else None
+    for label, start, end in windows:
+        if end <= start:
+            continue
+        if params.get('trace_recovery') and params.get('shut_in'):
+            try:
+                stop = signals.utc(params['shut_in'])
+                resume = signals.utc(params['shut_end']) if params.get('shut_end') else clean.date.iloc[-1]
+                if start < resume and end > stop:
+                    continue
+            except ValueError:
+                pass
+        q = rates.get(label)
+        if q is None and 'q_thousand_m3_day' in clean:
+            measured = clean.loc[clean.date.ge(start) & clean.date.lt(end), 'q_thousand_m3_day'].dropna()
+            if not measured.empty:
+                q = float(measured.iloc[-1])
+        if q is None or not 0 < q <= 10000:
+            continue
+        try:
+            part, used = mode_samples(trace, (start, end), q, params, flowing=True)
+        except ParamError as exc:
+            result.notes.append(Note(f'{label} · {exc}', level='warning'))
+            continue
+        tail = part.loc[used]
+        pb = float(tail.pressure_bar.median())
+        chart.series.append(used_points(label, tail.date, tail.pressure_bar))
+        rows.append(dict(mode=label, q=q, pb=pb, dp2=(pr - pb)*(pr + pb) if pr is not None and pr > pb > 0 else np.nan))
+    if rows:
+        indicator_charts(result, pd.DataFrame(rows), record,
+                         'Рзаб, абс.' if bottomhole else chart.y.label, pr)

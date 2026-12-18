@@ -1,4 +1,5 @@
 import { useMemo, useState, type PointerEvent } from 'react'
+import { ChartView } from './ChartView'
 import type { Params, Result } from './api'
 import { applyDraft, iso, rateOK, readDraft, utcMs, valid, type Draft, type Span } from './traceIntervals'
 import './traceEditor.css'
@@ -29,6 +30,20 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
   const [zoom, setZoom] = useState<Span>()
   const [error, warn] = useState('')
   const [hover, inspect] = useState<number>()
+  const [reservoir, setReservoir] = useState<string>()
+  const indicators = result.charts.filter((chart) => chart.id.startsWith('trace-indicator-'))
+  const selectedMode = typeof selected === 'number' ? draft.modes[selected]?.name : undefined
+  const recordedMarks = useMemo(
+    () =>
+      result.charts[0].series
+        .filter((series) => series.name.startsWith('Учтённые замеры · '))
+        .map((series) => ({
+          name: series.name.slice('Учтённые замеры · '.length),
+          times: series.x.map(utcMs),
+          values: series.y,
+        })),
+    [result],
+  )
   const { modes, recovery, fit } = draft
   const trace = params.view === 'trace'
   const proposals = result.tables.find((t) => t.id === 'recovery-candidates')?.rows
@@ -158,7 +173,7 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
       </g>
     )
   }
-  const pending = !!changes
+  const pending = !!changes || reservoir !== undefined
   return (
     <section className="trace-edit" aria-label="Разметка записи давления">
       <div className="trace-row">
@@ -218,111 +233,181 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
         </span>
         <b>{hover != null ? stamp(hover) : ''}</b>
       </div>
-      <svg
-        viewBox="0 0 1000 290"
-        preserveAspectRatio="none"
-        style={{ cursor: tool ? 'crosshair' : 'default' }}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return
-          const edge = (e.target as SVGElement).getAttribute('data-edge') as Drag['edge']
-          if (!tool && !edge) return
-          const t = pointer(e)
-          e.currentTarget.setPointerCapture(e.pointerId)
-          setDrag({ origin: t, now: t, edge, original: active })
-        }}
-        onPointerMove={(e) => {
-          const t = pointer(e)
-          inspect(t)
-          if (drag) setDrag({ ...drag, now: t })
-        }}
-        onPointerLeave={() => inspect(undefined)}
-        onPointerUp={finish}
-        onPointerCancel={() => setDrag(undefined)}
-      >
-        <text x="54" y="52" textAnchor="end">
-          бар
-        </text>
-        {plot &&
-          [0, 1, 2, 3, 4].map((i) => (
-            <g key={i}>
-              <path d={'M62 ' + (78 + i * 40) + 'H968'} stroke="var(--line)" />
-              <text x="56" y={83 + i * 40} textAnchor="end">
-                {+(plot.max - (i * (plot.max - plot.min)) / 4).toFixed(2)}
-              </text>
-            </g>
-          ))}
-        {[0, 1, 2, 3, 4, 5].map((i) => {
-          const t = range.start + (i * (range.end - range.start)) / 5
-          return (
-            <text key={i} x={x(t)} y="278" textAnchor={i === 5 ? 'end' : i === 0 ? 'start' : 'middle'}>
-              {range.end - range.start >= 86400000 ? iso(t).slice(5, 10) + ' ' : ''}
-              {clock(t)}
-            </text>
-          )
-        })}
-        {modes.map(band)}
-        {recovery && band(recovery, 'recovery')}
-        {fit && band(fit, 'fit')}
-        {!recovery &&
-          proposals?.[0].map((t, i) => {
-            const a = Math.max(62, x(utcMs(t))),
-              b = Math.min(968, x(utcMs(proposals[1][i])))
+      <div className="trace-indicator-layout">
+        <svg
+          viewBox="0 0 1000 290"
+          preserveAspectRatio="none"
+          style={{ cursor: tool ? 'crosshair' : 'default' }}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return
+            const edge = (e.target as SVGElement).getAttribute('data-edge') as Drag['edge']
+            if (!tool && !edge) return
+            const t = pointer(e)
+            e.currentTarget.setPointerCapture(e.pointerId)
+            setDrag({ origin: t, now: t, edge, original: active })
+          }}
+          onPointerMove={(e) => {
+            const t = pointer(e)
+            inspect(t)
+            if (drag) setDrag({ ...drag, now: t })
+          }}
+          onPointerLeave={() => inspect(undefined)}
+          onPointerUp={finish}
+          onPointerCancel={() => setDrag(undefined)}
+        >
+          <text x="54" y="52" textAnchor="end">
+            бар
+          </text>
+          {plot &&
+            [0, 1, 2, 3, 4].map((i) => (
+              <g key={i}>
+                <path d={'M62 ' + (78 + i * 40) + 'H968'} stroke="var(--line)" />
+                <text x="56" y={83 + i * 40} textAnchor="end">
+                  {+(plot.max - (i * (plot.max - plot.min)) / 4).toFixed(2)}
+                </text>
+              </g>
+            ))}
+          {[0, 1, 2, 3, 4, 5].map((i) => {
+            const t = range.start + (i * (range.end - range.start)) / 5
             return (
-              b > a && (
-                <g
-                  key={i}
-                  onClick={() => {
-                    if (!tool) markRecovery({ start: utcMs(t), end: utcMs(proposals[1][i]) })
-                  }}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <rect
-                    x={a}
-                    width={b - a}
-                    y="35"
-                    height="25"
-                    stroke="#dc9015"
-                    strokeDasharray="5 3"
-                    fill="#ec931a"
-                    fillOpacity=".15"
-                  />
-                  {b - a > 48 && (
-                    <text x={(a + b) / 2} y="53" textAnchor="middle">
-                      КВД?
-                    </text>
-                  )}
-                </g>
-              )
+              <text key={i} x={x(t)} y="278" textAnchor={i === 5 ? 'end' : i === 0 ? 'start' : 'middle'}>
+                {range.end - range.start >= 86400000 ? iso(t).slice(5, 10) + ' ' : ''}
+                {clock(t)}
+              </text>
             )
           })}
-        {plot && <path d={plot.path} stroke="var(--accent-strong)" fill="none" strokeWidth="2.4" pointerEvents="none" />}
-        {active &&
-          !tool &&
-          (['start', 'end'] as const).map(
-            (edge) =>
-              contains(range, active[edge]) && (
-                <g key={edge} style={{ cursor: 'ew-resize' }} transform={'translate(' + x(active[edge]) + ',0)'}>
-                  <path d="M0 5V254" stroke={paint(selected)} strokeWidth="2" />
-                  <rect x="-6" y="134" width="12" height="33" rx="4" fill={paint(selected)} />
-                  <rect data-edge={edge} x="-9" width="18" height="254" fill="transparent" />
-                </g>
-              ),
+          {modes.map(band)}
+          {recovery && band(recovery, 'recovery')}
+          {fit && band(fit, 'fit')}
+          {!recovery &&
+            proposals?.[0].map((t, i) => {
+              const a = Math.max(62, x(utcMs(t))),
+                b = Math.min(968, x(utcMs(proposals[1][i])))
+              return (
+                b > a && (
+                  <g
+                    key={i}
+                    onClick={() => {
+                      if (!tool) markRecovery({ start: utcMs(t), end: utcMs(proposals[1][i]) })
+                    }}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <rect
+                      x={a}
+                      width={b - a}
+                      y="35"
+                      height="25"
+                      stroke="#dc9015"
+                      strokeDasharray="5 3"
+                      fill="#ec931a"
+                      fillOpacity=".15"
+                    />
+                    {b - a > 48 && (
+                      <text x={(a + b) / 2} y="53" textAnchor="middle">
+                        КВД?
+                      </text>
+                    )}
+                  </g>
+                )
+              )
+            })}
+          {plot && <path d={plot.path} stroke="var(--accent-strong)" fill="none" strokeWidth="2.4" pointerEvents="none" />}
+          {plot &&
+            !pending &&
+            recordedMarks.map(({ name, times, values }) => (
+              <g key={name}>
+                {times.map((time, index) => {
+                  const value = Number(values[index])
+                  if (!contains(range, time) || values[index] == null) return null
+                  return (
+                    <circle
+                      key={time}
+                      cx={x(time)}
+                      cy={238 - (160 * (value - plot.min)) / (plot.max - plot.min)}
+                      r={name === selectedMode ? 5 : 3.5}
+                      fill="#d97706"
+                      stroke="var(--surface)"
+                      strokeWidth="1"
+                    >
+                      <title>
+                        {name} · {stamp(time)} · {value.toLocaleString('ru', { maximumFractionDigits: 3 })} бар
+                      </title>
+                    </circle>
+                  )
+                })}
+              </g>
+            ))}
+          {active &&
+            !tool &&
+            (['start', 'end'] as const).map(
+              (edge) =>
+                contains(range, active[edge]) && (
+                  <g key={edge} style={{ cursor: 'ew-resize' }} transform={'translate(' + x(active[edge]) + ',0)'}>
+                    <path d="M0 5V254" stroke={paint(selected)} strokeWidth="2" />
+                    <rect x="-6" y="134" width="12" height="33" rx="4" fill={paint(selected)} />
+                    <rect data-edge={edge} x="-9" width="18" height="254" fill="transparent" />
+                  </g>
+                ),
+            )}
+          {drag && (
+            <rect
+              x={x(Math.min(drag.origin, drag.now))}
+              y="5"
+              width={Math.abs(x(drag.now) - x(drag.origin))}
+              height="249"
+              fill="var(--accent)"
+              opacity=".24"
+              pointerEvents="none"
+            />
           )}
-        {drag && (
-          <rect
-            x={x(Math.min(drag.origin, drag.now))}
-            y="5"
-            width={Math.abs(x(drag.now) - x(drag.origin))}
-            height="249"
-            fill="var(--accent)"
-            opacity=".24"
-            pointerEvents="none"
-          />
+          {hover != null && (
+            <path d={'M' + x(hover) + ' 6V254'} stroke="currentColor" strokeDasharray="3 4" pointerEvents="none" />
+          )}
+        </svg>
+        {trace && (
+          <div className="trace-indicator">
+            <b>Индикаторные диаграммы</b>
+            {pending ? (
+              <p>Примените правки, чтобы обновить диаграммы и подсветку замеров.</p>
+            ) : indicators.length ? (
+              <>
+                <div className="trace-mini-charts">
+                  {indicators.map((diagram) => (
+                    <div className="trace-mini-chart" key={diagram.id}>
+                      <ChartView
+                        chart={diagram}
+                        compact
+                        excludeMode={false}
+                        onExclude={() => {}}
+                        selectedPoint={selectedMode}
+                        onPointSelect={(name) => {
+                          const index = modes.findIndex((mode) => mode.name === name)
+                          if (index >= 0) select(index)
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <p>Оранжевые точки на записи входят в медиану давления режима.</p>
+              </>
+            ) : (
+              <p>Введите Q для рабочих режимов или возьмите его из записи и примените разметку.</p>
+            )}
+            <label className="trace-row">
+              Рпл абсолютное, бар
+              <input
+                inputMode="decimal"
+                value={reservoir ?? (params.trace_pr ? String(params.trace_pr) : '')}
+                onChange={(event) => setReservoir(event.target.value)}
+              />
+            </label>
+            <p>
+              Для графиков депрессии нужны Рпл и забойные давления. До пересчёта устьевой записи показано измеренное давление
+              от Q.
+            </p>
+          </div>
         )}
-        {hover != null && (
-          <path d={'M' + x(hover) + ' 6V254'} stroke="currentColor" strokeDasharray="3 4" pointerEvents="none" />
-        )}
-      </svg>
+      </div>
       {active && (
         <div className="trace-row">
           <b>{label(selected)}</b>
@@ -496,7 +581,10 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
           className="primary"
           onClick={() => {
             try {
-              save(applyDraft(params, draft))
+              const pr = reservoir === undefined ? Number(params.trace_pr || 0) : Number(reservoir.trim().replace(',', '.'))
+              if (!Number.isFinite(pr) || pr < 0 || pr > 3000) throw Error('Укажите Рпл от 0 до 3000 бар.')
+              save(applyDraft({ ...params, trace_pr: pr }, draft))
+              setReservoir(undefined)
               setDraft(undefined)
             } catch (e) {
               warn((e as Error).message)
@@ -510,6 +598,7 @@ export function TraceEditor({ result, params, save }: { result: Result; params: 
             className="quiet"
             onClick={() => {
               setDraft(undefined)
+              setReservoir(undefined)
               select(0)
               choose(undefined)
               warn('')

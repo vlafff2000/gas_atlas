@@ -120,3 +120,35 @@ def test_pressure_only_recovery_is_a_hint_and_stops_at_gap():
     assert proposal.start == frame.date.iloc[10] and proposal.end == frame.date.iloc[20]
     assert 'проверьте остановку' in proposal.reason
     assert not result.charts
+
+
+def test_indicator_preview_highlights_exact_median_samples(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.store.create('Предварительные диаграммы')
+    upload = dict(name='pressure.csv', well='17', origin='2025-01-01T10:00:00',
+                  unit='bar', reference='absolute', location='downhole')
+    trace = 'elapsed_s;pressure;q_thousand_m3_day\n' + ''.join(
+        f'{i * 60};{80 - 5 * (i // 10) + i % 3 / 10};{100 + 50 * (i // 10)}\n'
+        for i in range(30))
+    with TestClient(create_app(projects)) as client:
+        saved = client.post(f'/api/projects/{pid}/import/research-file', params=upload, content=trace.encode())
+        params = dict(view='trace', record=saved.json()['record'], trace_pr=100)
+        response = client.post('/api/modules/research/run', json=dict(project=pid, params=params))
+        assert response.status_code == 200, response.text
+        body = response.json()
+        diagrams = [c for c in body['charts'] if c['id'].startswith('trace-indicator-')]
+        assert len(diagrams) == 3
+        assert diagrams[0]['series'][0]['x'] == [100, 150, 200]
+        marks = body['charts'][0]['series'][-3:]
+        assert all(len(s['x']) == 5 for s in marks)
+        for highlight, depression in zip(marks, diagrams[0]['series'][0]['y']):
+            assert depression == 100 - float(pd.Series(highlight['y']).median())
+        params.update(regime_mode='manual', trace_convert=True,
+                      regime_windows='Отбор;2025-01-01T10:00:00;2025-01-01T10:10:00',
+                      trace_rates='Отбор;100')
+        response = client.post('/api/modules/research/run', json=dict(project=pid, params=params))
+        assert response.status_code == 200, response.text
+        charts = response.json()['charts']
+        actual = next(c for c in charts if c['id'].startswith('trace-pressure-'))
+        assert actual['series'][-1]['x'] == charts[0]['series'][-1]['x']
+        assert len([c for c in charts if c['id'].startswith('trace-indicator-')]) == 3

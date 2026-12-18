@@ -104,3 +104,38 @@
 .results.stale .trace-edit {
   pointer-events: none;
 }
+.trace-indicator-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(285px, 4fr);
+  gap: 14px;
+  align-items: start;
+}
+.trace-indicator {
+  min-width: 0;
+  --chart-h: 230px;
+}
+.trace-indicator > b {
+  display: block;
+  margin-bottom: 6px;
+}
+.trace-indicator input {
+  width: 82px;
+}
+@container (max-width: 780px) {
+  .trace-indicator-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.trace-mini-charts {
+  display: grid;
+  gap: 5px;
+}
+.trace-mini-chart {
+  min-width: 0;
+  --chart-h: 150px;
+}
+@container (max-width: 780px) {
+  .trace-mini-charts {
+    grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  }
+}
