@@ -59,3 +59,64 @@ def test_las_passes_match_units_and_share_depth_extent(tmp_path):
         req['params']['las_same_datum'] = False
         guarded = client.post('/api/modules/research/run', json=req).json()
         assert len(guarded['charts'][0]['series']) == 1
+
+
+def test_gradual_transition_is_one_boundary():
+    frame = pd.DataFrame({'date': pd.date_range('2025-01-01', periods=20, freq='min'),
+                          'pressure_bar': [45.] * 7 + [44.8, 44.6, 44.4, 44.2] + [44.] * 9})
+    assert propose_boundaries(frame, .5, 180) == [7]
+
+
+def test_recovery_proposal_and_explicit_confirmation(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.store.create('КВД')
+    upload = dict(name='pressure.csv', well='17', origin='2025-01-01T10:00:00',
+                  unit='bar', reference='absolute', location='downhole')
+    with TestClient(create_app(projects)) as client:
+        for q in (0, 20):
+            upload['name'] = f'pressure{q}.csv'
+            trace = 'elapsed_s;pressure;q_thousand_m3_day\n' + ''.join(
+                f'{i*60};{40 if i < 10 else 44};{30 if i < 10 else q}\n' for i in range(20))
+            saved = client.post(f'/api/projects/{pid}/import/research-file', params=upload, content=trace.encode())
+            assert saved.status_code == 200
+            for view in ('trace', 'buildup'):
+                params = dict(view=view, record=saved.json()['record'])
+                def run():
+                    return client.post('/api/modules/research/run', json=dict(project=pid, params=params)).json()
+                body = run()
+                proposals = [t for t in body['tables'] if t['id'] == 'recovery-candidates']
+                if q:
+                    assert not proposals
+                    continue
+                assert not any(c['id'].startswith('buildup-') for c in body['charts'])
+                start, end = [column[0] for column in proposals[0]['rows'][:2]]
+                assert (start, end) == ('2025-01-01T10:10:00', '2025-01-01T10:19:00')
+                if view == 'trace':
+                    assert body['charts'][0]['events'][0]['x_end'] == '2025-01-01T10:09:00'
+                params.update(trace_recovery=True, shut_in=start, shut_end=end)
+                body = run()
+                assert body['charts'][0]['events'][-1]['x_end'] == end
+                assert any(c['id'].startswith('buildup-derivative-') for c in body['charts'])
+
+
+def test_rate_edge_has_priority_over_pressure_response():
+    frame = pd.DataFrame({'date': pd.date_range('2025-01-01', periods=20, freq='min'),
+                          'pressure_bar': [45.] * 8 + [40.] * 12,
+                          'q_thousand_m3_day': [120.] * 7 + [135.] * 13})
+    assert propose_boundaries(frame, .5, 180) == [7]
+
+
+def test_pressure_only_recovery_is_a_hint_and_stops_at_gap():
+    from atlas.contract import Result
+    from atlas.modules._research_regimes import recovery_candidates
+
+    frame = pd.DataFrame({'date': pd.date_range('2025-01-01', periods=30, freq='min'),
+                          'pressure_bar': [38.] * 10 + [38.4, 38.8, 39.2, 39.6] + [40.] * 16})
+    gaps = pd.Series(False, index=frame.index)
+    gaps.iloc[21] = True
+    result = Result()
+    recovery_candidates(result, frame, gaps, dict(regime_pressure_delta=.5, regime_min_minutes=5))
+    proposal = result.tables[0].frame.iloc[0]
+    assert proposal.start == frame.date.iloc[10] and proposal.end == frame.date.iloc[20]
+    assert 'проверьте остановку' in proposal.reason
+    assert not result.charts

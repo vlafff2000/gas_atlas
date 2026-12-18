@@ -732,7 +732,7 @@ def _chart_json(c: Chart, thin: bool = True) -> dict[str, Any]:
             'y4': asdict(c.y4) if c.y4 else None, 'y5': asdict(c.y5) if c.y5 else None,
             'series': [_series_json(s, kept.get(i)) for i, s in enumerate(c.series)],
             'events': [{'x': _event_x(e.x), 'label': e.label, 'kind': e.kind,
-                        'well': e.well} for e in c.events],
+                        'well': e.well, **({'x_end': _event_x(e.x_end)} if e.x_end is not None else {})} for e in c.events],
             'bands': [asdict(b) for b in c.bands],
             'callouts': c.callouts, 'table': asdict(c.table) if c.table else None, 'heat': asdict(c.heat) if c.heat else None,
             'strips': asdict(c.strips) if c.strips else None, 'figure': asdict(c.figure) if c.figure else None}

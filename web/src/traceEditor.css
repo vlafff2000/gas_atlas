@@ -1,0 +1,106 @@
+.trace-edit {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+}
+.trace-edit .trace-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 6px 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.trace-edit strong {
+  color: var(--ink);
+  font-size: 18px;
+}
+.trace-edit b {
+  color: var(--ink);
+}
+.trace-edit svg {
+  width: 100%;
+  height: clamp(210px, 29cqw, 350px);
+  display: block;
+  touch-action: none;
+  user-select: none;
+  background: var(--head-bg);
+  border-radius: 5px;
+}
+.trace-edit svg text {
+  fill: var(--ink);
+  font-size: clamp(12px, calc(27px - 1cqw), 20px);
+  pointer-events: none;
+}
+.trace-edit button[aria-pressed='true'],
+.trace-edit tr[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--ink);
+  border-color: var(--accent);
+}
+.trace-edit .trace-scroll {
+  overflow: auto;
+  max-height: 235px;
+  margin-bottom: 12px;
+}
+.trace-edit table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.trace-edit th {
+  position: sticky;
+  top: 0;
+  background: var(--head-bg);
+  color: var(--muted);
+}
+.trace-edit th,
+.trace-edit td {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.trace-edit td {
+  cursor: pointer;
+}
+.trace-edit td button {
+  padding: 4px 8px;
+}
+.trace-edit input {
+  width: 100px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 4px 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  margin: 0 6px;
+}
+.trace-edit td:first-child input {
+  background: transparent;
+  border-color: transparent;
+}
+.trace-edit [aria-invalid='true'] {
+  border-color: var(--bad);
+}
+.trace-edit [role='alert'] {
+  color: var(--bad);
+}
+.trace-edit p {
+  font-size: 14px;
+  margin: 6px 0;
+  color: var(--muted);
+}
+@container (max-width:660px) {
+  .trace-edit svg text {
+    font-size: 20px;
+  }
+}
+.results.stale .trace-edit {
+  pointer-events: none;
+}

@@ -12,7 +12,7 @@ from ..research_import import record_label
 from ._research_horner import horner
 from ._research_pressure import dry_gas_density_factor, profile
 
-from ._research_regimes import add_regimes
+from ._research_regimes import add_regimes, recovery_candidates
 
 TRACE_LOCATIONS = {'annulus': 'затрубье', 'tubing': 'НКТ', 'downhole': 'забой', 'flowline': 'шлейф'}
 
@@ -211,6 +211,8 @@ def temporal(data, params):
         chart.series.append(Series('Одинаковые показания подряд', flagged.date, flagged.pressure_bar, 'points',
                                    color='#c0392b', tooltip='Проверьте прибор и фазу исследования'))
     result.charts.append(chart)
+    if params['view'] in ('trace', 'buildup') and not clean.empty:
+        recovery_candidates(result, clean, gaps, params)
     if params['view'] == 'trace':
         if params['regime_mode'] == 'file':
             regime_events(result, chart, clean, gaps)
@@ -242,7 +244,7 @@ def temporal(data, params):
                 recovery = None
         if recovery is not None:
             buildup(result, recovery, gaps, record, 'расчётное, абс.' if estimated else reference, params, estimated=estimated)
-        if combined and any(c.id == f'buildup-{record}' for c in result.charts):
+        if any(c.id == f'buildup-{record}' for c in result.charts):
             chart.events.append(Event(utc(params['shut_in']), 'КВД', 'regime',
                                       x_end=utc(params['shut_end']) if params['shut_end'] else None))
     if params['view'] == 'pressure_trace' or combined and params.get('trace_convert'):
@@ -403,6 +405,10 @@ def buildup(result, clean, gaps, record, reference, params, *, estimated=False):
     result.charts.append(Chart(f'buildup-{record}', 'Кривая восстановления давления',
                                Axis('После остановки', 'ч'), Axis(f'Давление ({reference})', 'бар'),
                                series=[Series('Расчётное Рзаб' if estimated else 'Измерения', elapsed.to_numpy() / 3600, part.pressure_bar.to_numpy(), 'points')]))
+    lo, hi = params['horner_from_s'], params['horner_to_s']
+    show_fit = params['use_horner'] and 0 < lo < hi <= elapsed.iloc[-1]
+    if show_fit:
+        result.charts[-1].events.append(Event(lo / 3600, 'Участок подбора', 'regime', x_end=hi / 3600))
     if params['use_horner']:
         horner(result, part, gaps, elapsed, record, params, estimated=estimated)
     later = elapsed.gt(0)
@@ -415,6 +421,8 @@ def buildup(result, clean, gaps, record, reference, params, *, estimated=False):
     derivative[broken[:-1] | broken[1:]] = np.nan
     chart = Chart(f'buildup-derivative-{record}', 'КВД: изменение и логарифмическая производная давления',
                   Axis('После остановки', 'с', scale='log'), Axis('ΔP, dP/dln(t)', 'бар'))
+    if show_fit:
+        chart.events.append(Event(lo, 'Участок подбора', 'regime', x_end=hi))
     chart.series.append(Series('ΔP', t.to_numpy(), dp.to_numpy(), 'points', color='#2563eb'))
     chart.series.append(Series('Производная Бурде', t.to_numpy()[1:-1], derivative, 'points', color='#c0392b'))
     result.charts.append(chart)
