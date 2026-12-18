@@ -21,7 +21,7 @@ export function ResearchImport({ project, view, well, onProject, guideId, onGuid
   const [files, setFiles] = useState<File[]>([])
   const [target, setTarget] = useState('')
   const [location, setLocation] = useState('auto')
-  const [unit, setUnit] = useState('bar')
+  const [unit, setUnit] = useState('kgf/cm2')
   const [reference, setReference] = useState('')
   const [origin, setOrigin] = useState('')
   const [utcOffset, setUtcOffset] = useState('+00:00')
