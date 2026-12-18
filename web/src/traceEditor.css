@@ -139,3 +139,16 @@
     grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
   }
 }
+.trace-edit {
+  --trace-reservoir: #6d28d9;
+}
+[data-theme='dark'] .trace-edit {
+  --trace-reservoir: #c4a4ff;
+}
+.trace-edit svg .trace-reservoir-label {
+  fill: var(--trace-reservoir);
+  stroke: var(--head-bg);
+  stroke-width: 3px;
+  paint-order: stroke;
+  font-weight: bold;
+}
