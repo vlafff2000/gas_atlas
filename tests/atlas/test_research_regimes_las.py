@@ -139,7 +139,7 @@ def test_indicator_preview_highlights_exact_median_samples(tmp_path):
         diagrams = [c for c in body['charts'] if c['id'].startswith('trace-indicator-')]
         assert len(diagrams) == 3
         assert diagrams[0]['series'][0]['x'] == [100, 150, 200]
-        marks = body['charts'][0]['series'][-3:]
+        marks = [s for s in body['charts'][0]['series'] if s['name'].startswith('Учтённые замеры')]
         assert all(len(s['x']) == 5 for s in marks)
         for highlight, depression in zip(marks, diagrams[0]['series'][0]['y']):
             assert depression == 100 - float(pd.Series(highlight['y']).median())
@@ -150,7 +150,9 @@ def test_indicator_preview_highlights_exact_median_samples(tmp_path):
         assert response.status_code == 200, response.text
         charts = response.json()['charts']
         actual = next(c for c in charts if c['id'].startswith('trace-pressure-'))
-        assert actual['series'][-1]['x'] == charts[0]['series'][-1]['x']
+        raw_marks = next(s for s in charts[0]['series'] if s['name'] == 'Учтённые замеры · Отбор')
+        depth_marks = next(s for s in actual['series'] if s['name'] == raw_marks['name'])
+        assert depth_marks['x'] == raw_marks['x']
         assert len([c for c in charts if c['id'].startswith('trace-indicator-')]) == 3
 
 
