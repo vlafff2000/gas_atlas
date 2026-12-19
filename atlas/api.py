@@ -77,7 +77,7 @@ class Results:
                 self.items.popitem(last=False)
 
 
-def create_app(projects: Projects | None = None) -> Starlette:
+def create_app(projects: Projects | None = None, *, gdi_only: bool = False) -> Starlette:
     projects = projects or Projects(warm=True)
     results = Results()
 
@@ -112,7 +112,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
         return handler
 
     def module_of(request):
-        return registry.get(request.path_params['mid'])
+        return registry.get(request.path_params['mid'], gdi_only)
 
     def compute(module, pid, raw_params, full=False, styled=False):
         """``full`` — результат без прореживания самого модуля (выгрузка графика, окно увеличения); кэшируется отдельно.
@@ -153,14 +153,14 @@ def create_app(projects: Projects | None = None) -> Starlette:
         return resources.snapshot(current, str(root), default_workers)
 
     def health(request, body):
-        return {'version': VERSION, 'modules': len(registry.modules())}
+        return {'version': VERSION, 'modules': len(registry.modules(gdi_only))}
 
     def balance_load(request, body):
         token, count = balance_bridge.load(body.get('password'))
         return {'token': token, 'count': count}
 
     def list_modules(request, body):
-        return [m.spec.to_json() for m in registry.modules().values()]
+        return [m.spec.to_json() for m in registry.modules(gdi_only).values()]
 
     # --- проекты ---
     def list_projects(request, body):
@@ -168,7 +168,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
 
     def app_links(request, body):
         """Адрес Карт: переменная PXG_MAPS_URL (её передаёт меню pxg_hub); пусто — кнопки на карту не будет."""
-        return {'maps_url': os.environ.get('PXG_MAPS_URL', '').strip()}
+        return {'maps_url': '' if gdi_only else os.environ.get('PXG_MAPS_URL', '').strip()}
 
     def maps_open(request):
         """«Показать на карте»: переход в Карты на скважине (#/map?well=…); если Карт нет — понятная страница."""
@@ -317,7 +317,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
 
     def graph_cache_options(request, body):
         m = projects.manifest(request.path_params['pid'])
-        return [{'id': mod.spec.id, 'title': mod.spec.title} for mod in registry.modules().values()
+        return [{'id': mod.spec.id, 'title': mod.spec.title} for mod in registry.modules(gdi_only).values()
                 if mod.spec.id in graph_cache.MODULES
                 and all(m.get('tables', {}).get(kind.value) for kind in mod.spec.needs)]
 
@@ -355,7 +355,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
                 raise ParamError('Один из разделов не поддерживает предварительный расчёт.')
             if projects.manifest(pid)['revision'] != m['revision']:
                 raise Conflict('Проект изменился во время подготовки. Повторите расчёт для новой ревизии.')
-            module = registry.get(mid)
+            module = registry.get(mid, gdi_only)
             try:
                 params = warm_params(module, pid, view.get('params'))
                 payload, stored = shown_view(module, pid, params, body.get('thin') is not False)
@@ -486,6 +486,9 @@ def create_app(projects: Projects | None = None) -> Starlette:
     async def index(request: Request):
         page = DIST / 'index.html'
         if page.exists():
+            if gdi_only:
+                return HTMLResponse(page.read_text(encoding='utf-8').replace('<html', '<html data-edition="gdi"', 1)
+                                    .replace('<title>Газовый атлас<', '<title>Атлас ГДИ<', 1))
             return FileResponse(page)
         return PlainTextResponse('Интерфейс не собран: выполните "npm run build" в папке web/.', status_code=503)
 
@@ -496,7 +499,7 @@ def create_app(projects: Projects | None = None) -> Starlette:
     routes = [
         second_window.route(),
         Route('/api/health', E(health)),
-        Route('/api/balance/load', E(balance_load), methods=['POST']),
+        *([] if gdi_only else [Route('/api/balance/load', E(balance_load), methods=['POST'])]),
         Route('/api/resources', E(resources_info)),
         Route('/api/modules', E(list_modules)),
         Route('/api/modules/{mid}/run', E(run), methods=['POST']),
@@ -516,27 +519,27 @@ def create_app(projects: Projects | None = None) -> Starlette:
         Route('/api/projects/{pid}/seasons', E(project_seasons)),
         Route('/api/projects/{pid}/group-list', E(project_groups)),
         Route('/api/app/links', E(app_links)),
-        Route('/api/app/maps', maps_open),
+        *([] if gdi_only else [Route('/api/app/maps', maps_open)]),
         Route('/api/projects/{pid}/exclusions', E(exclusions), methods=['POST']),
         Route('/api/projects/{pid}/exclusions/undo', E(undo), methods=['POST']),
         Route('/api/projects/{pid}/groups', E(groups), methods=['POST']),
         Route('/api/projects/{pid}/object-categories', E(object_categories), methods=['POST']),
         Route('/api/projects/{pid}/well-categories', E(well_categories), methods=['POST']),
-        Route('/api/projects/{pid}/gis-comments', E(gis_comments), methods=['POST']),
-        Route('/api/projects/{pid}/wf-status', E(wf_status), methods=['POST']),
+        *([] if gdi_only else [Route('/api/projects/{pid}/gis-comments', E(gis_comments), methods=['POST'])]),
+        *([] if gdi_only else [Route('/api/projects/{pid}/wf-status', E(wf_status), methods=['POST'])]),
         Route('/api/projects/{pid}/state/{mid}', E(state), methods=['GET', 'POST']),
         *group_colors.routes(),     # ручные цвета групп, общие для всех программ
         *__import__('atlas.fs_browse', fromlist=['routes']).routes(),   # проводник: список папок, последняя папка
-        *api_builder.routes(projects, E),   # библиотека макетов конструктора, Word одного графика
+        *([] if gdi_only else api_builder.routes(projects, E)),   # библиотека макетов конструктора, Word одного графика
         *api_exclusions.routes(projects),
-        *api_corrected.routes(projects),   # «Исправленная БД» вкладки
-        *api_projects.routes(projects), *api_export.routes(projects),   # «Проекты», «Настройки», «Экспорт»
-        *export_any.routes(projects, E, compute),   # «Экспорт» → «Любой график»
-        *__import__('atlas.api_passport', fromlist=['routes']).routes(projects),   # «Паспорт скважины»
-        *__import__('atlas.api_fund', fromlist=['routes']).routes(projects),   # «Фонды скважин»
+        *api_corrected.routes(projects, gdi_only=gdi_only),   # «Исправленная БД» вкладки
+        *api_projects.routes(projects), *api_export.routes(projects, gdi_only=gdi_only),   # «Проекты», «Настройки», «Экспорт»
+        *export_any.routes(projects, E, compute, gdi_only=gdi_only),   # «Экспорт» → «Любой график»
+        *([] if gdi_only else __import__('atlas.api_passport', fromlist=['routes']).routes(projects)),   # «Паспорт скважины»
+        *([] if gdi_only else __import__('atlas.api_fund', fromlist=['routes']).routes(projects)),   # «Фонды скважин»
         *__import__('atlas.api_well_sets', fromlist=['routes']).routes(projects),   # пресеты скважин, список из буфера
-        *__import__('atlas.api_import', fromlist=['routes']).routes(projects),   # раздел «Импорт данных»
-        *__import__('atlas.project_folder', fromlist=['routes']).routes(projects),   # «Папка проекта»: файлы, роли, загрузка
+        *__import__('atlas.api_import', fromlist=['routes']).routes(projects, gdi_only=gdi_only),   # раздел «Импорт данных»
+        *([] if gdi_only else __import__('atlas.project_folder', fromlist=['routes']).routes(projects)),   # «Папка проекта»: файлы, роли, загрузка
         *__import__('atlas.runlog', fromlist=['routes']).routes(),   # лог: сведения, пакет для отправки
         Route('/api/{rest:path}', api_not_found, methods=['GET', 'POST', 'PATCH', 'PUT', 'DELETE']),
         Route('/', index),

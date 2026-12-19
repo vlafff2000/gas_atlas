@@ -231,7 +231,7 @@ def export(chart: Chart, raw_settings: Any, scene: list | None = None) -> tuple[
     return content, f'{s["filename"] or render.safe_name(file_title)}.{s["format"]}', render.FORMATS[s['format']], [n.text for n in notes] + unplaced_notes(scene)
 
 
-def routes(projects, E, compute) -> list:
+def routes(projects, E, compute, *, gdi_only=False) -> list:
     """Маршруты вкладки «Любой график»; ``compute`` — расчёт модуля с общим кэшем (тот же, что у экрана и выгрузки графика раздела)."""
     import json
     from urllib.parse import quote
@@ -247,7 +247,7 @@ def routes(projects, E, compute) -> list:
     def saved_charts(pid, params):
         from . import builder_library, well_filter
         flt, _ = well_filter.split(params)
-        spec = registry.get('builder').spec
+        spec = registry.get('builder', gdi_only).spec
         data = projects.select(pid, spec.needs, spec.optional, flt)
         out, notes = [], []
         for item in builder_library.items_of(data.settings):
@@ -294,7 +294,7 @@ def routes(projects, E, compute) -> list:
         if module_id == SAVED:
             found, notes = saved_charts(pid, params)
             return [(c, '') for c in found], notes
-        module = registry.get(module_id)
+        module = registry.get(module_id, gdi_only)
         kinds = {p.name for p in module.spec.params if p.chart_kind}
         clean = {k: v for k, v in dict(params or {}).items() if k not in kinds}
         out, seen = [], set()
@@ -323,13 +323,13 @@ def routes(projects, E, compute) -> list:
         """Все разделы, у которых могут быть графики, и готовы ли для них данные проекта."""
         data = projects.data(request.path_params['pid'])
         out = []
-        for m in registry.modules().values():
+        for m in registry.modules(gdi_only).values():
             spec = m.spec
             missing = [k.label for k in spec.needs if k not in data or data[k].empty]
             out.append({'id': spec.id, 'title': spec.title, 'group': spec.group, 'order': spec.order, 'ready': not missing,
                         'missing': missing})
         from . import builder_library
-        if builder_library.items_of(getattr(data, 'settings', {}) or {}):
+        if not gdi_only and builder_library.items_of(getattr(data, 'settings', {}) or {}):
             out.append({'id': SAVED, 'title': 'Конструктор: сохранённые макеты', 'group': 'Графики', 'order': 96, 'ready': True, 'missing': []})
         return {'modules': out}
 

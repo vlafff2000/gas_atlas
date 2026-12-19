@@ -707,8 +707,9 @@ class Plans:
         return value
 
 
-def routes(projects: Projects) -> list[Route]:
+def routes(projects: Projects, *, gdi_only=False) -> list[Route]:
     plans = Plans()
+    memory_file = "gdi_export_form.json" if gdi_only else export_memory.FILE
 
     def endpoint(work):
         async def handler(request: Request):
@@ -742,6 +743,10 @@ def routes(projects: Projects) -> list[Route]:
         form = body.get('form') or {}
         if not isinstance(form, dict):
             raise Failure(400, 'Параметры экспорта должны быть объектом')
+        if gdi_only:
+            selected = form.get('modules')
+            form = {**form, 'modules': ['gdi'] if selected is None or (isinstance(selected, list) and 'gdi' in selected) else [],
+                    'gis_enabled': False}
         return form
 
     def prepared(pid: str, form: dict):
@@ -784,22 +789,28 @@ def routes(projects: Projects) -> list[Route]:
     def form_choices(request, body):
         pid = request.path_params['pid']
         projects.manifest(pid)
-        return choices(projects.data(pid), request.query_params.get('exclusions', '1') != '0')
+        options = choices(projects.data(pid), request.query_params.get('exclusions', '1') != '0')
+        if gdi_only:
+            options['modules'] = [item for item in options['modules'] if item['id'] == 'gdi']
+            options['default_modules'] = ['gdi'] if options['modules'] else []
+            options.pop('ggh', None)
+            options.pop('gis', None)
+        return options
 
     def memory_get(request, body):
         pid = request.path_params['pid']
         projects.manifest(pid)
-        return export_memory.read(projects.store.path(pid))
+        return export_memory.read(projects.store.path(pid), filename=memory_file)
 
     def memory_save(request, body):
         pid = request.path_params['pid']
         projects.manifest(pid)
-        return export_memory.write(projects.store.path(pid), body.get('form'), body.get('tab'))
+        return export_memory.write(projects.store.path(pid), body.get('form'), body.get('tab'), filename=memory_file)
 
     def memory_reset(request, body):
         pid = request.path_params['pid']
         projects.manifest(pid)
-        export_memory.reset(projects.store.path(pid))
+        export_memory.reset(projects.store.path(pid), filename=memory_file)
         return {'form': {}, 'tab': None}
 
     def plan_view(request, body):
@@ -846,6 +857,8 @@ def routes(projects: Projects) -> list[Route]:
         for_format = body.get('for_format') is True
         if for_format:
             form = {k: v for k, v in form.items() if not (k.startswith('fmt_') and (k.endswith('_doc') or k == 'fmt_chart_docs'))}
+        if gdi_only and body.get('module') in ('ggh', 'pack'):
+            raise Failure(404, 'Раздел экспорта недоступен в Атласе ГДИ.')
         if body.get('module') == 'ggh':
             from .ggh_report import format_figure
             well = name.removeprefix('ГГХ · ')
@@ -1412,7 +1425,7 @@ def routes(projects: Projects) -> list[Route]:
 
     E = endpoint
     base = '/api/projects/{pid}/export'
-    return [
+    routes = [
         Route(base + '/form', E(form_choices)),
         Route(base + '/memory', E(memory_get)),
         Route(base + '/memory', E(memory_save), methods=['POST']),
@@ -1435,6 +1448,11 @@ def routes(projects: Projects) -> list[Route]:
         Route(base + '/presets', E(save_preset), methods=['POST']),
         Route(base + '/sync', E(sync)),
     ]
+    if gdi_only:
+        excluded = {'extras', 'extras-preview', 'pack', 'ggh', 'gis', 'gis-hikg'}
+        routes = [route for route in routes if route.path.rsplit('/', 1)[-1] not in excluded]
+    return routes
+
 
 
 XLSX_ROWS = 1_048_575

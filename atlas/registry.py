@@ -15,12 +15,15 @@ from .contract import Module
 log = logging.getLogger(__name__)
 
 
-@lru_cache(maxsize=1)
-def modules() -> dict[str, Module]:
+GDI_MODULES = frozenset({'gdi', 'gdi_trend', 'gdi_limits', 'gdi_summary', 'gdi_due'})
+
+
+@lru_cache(maxsize=2)
+def modules(gdi_only: bool = False) -> dict[str, Module]:
     from . import modules as package
     found: dict[str, Module] = {}
     for info in pkgutil.iter_modules(package.__path__):
-        if info.name.startswith('_'):
+        if info.name.startswith('_') or (gdi_only and info.name not in GDI_MODULES):
             continue
         try:
             mod = importlib.import_module(f'{package.__name__}.{info.name}')
@@ -36,8 +39,8 @@ def modules() -> dict[str, Module]:
     return dict(sorted(found.items(), key=lambda kv: (kv[1].spec.order, kv[1].spec.title)))
 
 
-def get(module_id: str) -> Module:
+def get(module_id: str, gdi_only: bool = False) -> Module:
     try:
-        return modules()[module_id]
+        return modules(gdi_only)[module_id]
     except KeyError:
         raise KeyError(f'Нет модуля {module_id!r}') from None

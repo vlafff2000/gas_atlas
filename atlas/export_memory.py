@@ -22,28 +22,28 @@ def _clean(form: Any) -> dict[str, Any]:
     return {k: v for k, v in form.items() if isinstance(k, str) and len(k) <= 80 and not k.endswith(SKIP_SUFFIXES)}
 
 
-def read(folder: Path) -> dict[str, Any]:
+def read(folder: Path, *, filename=FILE) -> dict[str, Any]:
     try:
-        data = json.loads((folder / FILE).read_text(encoding='utf-8'))
+        data = json.loads((folder / filename).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {'form': {}, 'tab': None}
     tab = data.get('tab') if isinstance(data, dict) else None
     return {'form': _clean(data.get('form') if isinstance(data, dict) else None), 'tab': tab if isinstance(tab, str) else None}
 
 
-def write(folder: Path, form: Any, tab: Any = None) -> dict[str, Any]:
+def write(folder: Path, form: Any, tab: Any = None, *, filename=FILE) -> dict[str, Any]:
     data = {'form': _clean(form), 'tab': tab if isinstance(tab, str) and len(tab) <= 80 else None}
     text = json.dumps(data, ensure_ascii=False)
     if len(text.encode('utf-8')) > MAX_BYTES:
         raise ValueError('Настройки экспорта слишком велики, чтобы их запомнить.')
-    tmp = folder / (FILE + '.tmp')
+    tmp = folder / (filename + '.tmp')
     tmp.write_text(text, encoding='utf-8')
-    os.replace(tmp, folder / FILE)
+    os.replace(tmp, folder / filename)
     return data
 
 
-def reset(folder: Path) -> None:
+def reset(folder: Path, *, filename=FILE) -> None:
     try:
-        (folder / FILE).unlink()
+        (folder / filename).unlink()
     except FileNotFoundError:
         pass

@@ -21,8 +21,8 @@ log = logging.getLogger(__name__)
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 
-def build(projects: Projects, pid: str, module_id: str) -> tuple[bytes, str]:
-    spec = registry.get(module_id).spec
+def build(projects: Projects, pid: str, module_id: str, gdi_only=False) -> tuple[bytes, str]:
+    spec = registry.get(module_id, gdi_only).spec
     data = projects.data(pid)
     kinds = [*spec.needs, *spec.optional]
     if not any(k in data.raw for k in kinds):
@@ -32,14 +32,14 @@ def build(projects: Projects, pid: str, module_id: str) -> tuple[bytes, str]:
     return content, name
 
 
-def routes(projects: Projects) -> list[Route]:
+def routes(projects: Projects, *, gdi_only=False) -> list[Route]:
     async def corrected(request: Request):
         pid = request.path_params['pid']
         module_id = request.query_params.get('module', '')
         if not module_id:
             return JSONResponse({'error': 'Укажите вкладку (module)'}, status_code=400)
         try:
-            content, name = await run_in_threadpool(build, projects, pid, module_id)
+            content, name = await run_in_threadpool(build, projects, pid, module_id, gdi_only)
         except ParamError as e:
             return JSONResponse({'error': str(e)}, status_code=400)
         except KeyError as e:

@@ -1,3 +1,4 @@
+import { gdiEdition } from './edition'
 import { ChartPager } from './FindResult'
 import { responseZeroFormat } from './responseZero'
 // Раздел «Экспорт» (5.8: app/ui/export_panel.py). Поля формы называются как виджеты 5.8 — шаблоны общие.
@@ -186,7 +187,8 @@ export function ExportPage({ project, onProject, initialChart, view = 'export' }
       if (values) api.saveSettings(project.id, { export_filters: values }).then(onProject).catch(e => setError((e as Error).message))
     }, 700)
   }
-  const modules = (form.modules as string[] | undefined) ?? choices?.default_modules ?? []
+  const selectedModules = (form.modules as string[] | undefined) ?? choices?.default_modules ?? []
+  const modules = gdiEdition ? selectedModules.filter(id => id === 'gdi') : selectedModules
   const key = JSON.stringify([project.revision, form])
   // Перечень графиков от размера не зависит: растягивание в предпросмотре не должно его сбрасывать.
   const planned = useMemo(() => { const { width: _w, height: _h, look: _l, ...rest0 } = form; const rest = Object.fromEntries(Object.entries(rest0).filter(([k]) => !k.startsWith('word_') && !k.startsWith('label_') && !k.startsWith('fmt_'))); return JSON.stringify([project.revision, rest]) }, [form, project.revision])
@@ -199,7 +201,7 @@ export function ExportPage({ project, onProject, initialChart, view = 'export' }
   const fetchPlan = async (f: Form): Promise<ExportPlan> => {
     const ms = ((f.modules as string[] | undefined) ?? choices?.default_modules ?? [])
     const base: ExportPlan = ms.some(m => !EXTRAS.includes(m)) ? await exportApi.plan(project.id, f) : { modules: [], charts: [], tables: [], note: '' }
-    if (!ms.some(m => EXTRAS.includes(m))) return base
+    if (gdiEdition || !ms.some(m => EXTRAS.includes(m))) return base
     const more = await exportApi.extras(project.id, f)
     return { ...base, charts: [...base.charts, ...more.charts] }
   }
@@ -512,7 +514,7 @@ export function ExportPage({ project, onProject, initialChart, view = 'export' }
         </section>
     </>
   )
-  if (!choices.modules.length && !gghAvailable && !gisAvailable && !packAvailable) {
+  if (!gdiEdition && !choices.modules.length && !gghAvailable && !gisAvailable && !packAvailable) {
     return <><Title undo={undo} /><div className="note info">В проекте нет данных для выгрузки. Загрузите данные в разделе «Импорт данных».</div></>
   }
 
