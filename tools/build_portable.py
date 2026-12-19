@@ -52,6 +52,7 @@ SDIST_ONLY = {'proxy-tools'}  # pywebview dependency, pure Python
 SKIP_TOOLS = {'tools/build_portable.py', 'tools/install.py', 'tools/make_pressure_samples.py', 'tools/make_icons.py'}
 
 WINDOWS_LAUNCHERS = {
+    'GDI_Atlas.bat': '"%~dp0python\\python.exe" -s -X utf8 -m atlas --gdi %*',
     'Gas_Atlas_6.bat': 'rem Газовый атлас 6: окно приложения (или браузер, если окно недоступно).\r\n'
                        '"%~dp0python\\python.exe" -s -X utf8 -m atlas %*',
     'Proverka_dannyh.bat': 'rem Самопроверка на данных объекта: перетащите папку с файлами на этот файл.\r\n'
@@ -70,6 +71,7 @@ WINDOWS_PREFIX = ('@echo off\r\nchcp 65001 >nul\r\ncd /d "%~dp0"\r\n'
 WINDOWS_SUFFIX = '\r\nif errorlevel 1 pause\r\n'
 
 LINUX_LAUNCHERS = {
+    'gdi_atlas.sh': 'exec "$PY" -s -X utf8 -m atlas --gdi --browser "$@"',
     'gas_atlas_6.sh': '# Газовый атлас 6 в браузере.\nexec "$PY" -s -X utf8 -m atlas --browser "$@"',
     'proverka_dannyh.sh': '# Самопроверка на данных объекта: bash proverka_dannyh.sh /путь/к/папке/с/файлами\n'
                           'if [ "$#" -eq 0 ]; then echo "Укажите папку с файлами объекта: bash proverka_dannyh.sh /путь/к/папке"; exit 1; fi\n'

@@ -37,7 +37,7 @@ from . import gas_passport, gauge_inputs
 from . import gis_reports, import_checklist, render, research_import, research_reports
 from .api import Failure, error
 from .contract import MissingData, ParamError
-from .imports import Imports
+from .imports import GDI_TABLES, Imports
 from .api_projects import internal_error_text
 from .projects import Conflict
 
@@ -78,8 +78,8 @@ def attachment(content: bytes, name: str, mime: str) -> Response:
     return Response(content, media_type=mime, headers={'Content-Disposition': f"attachment; filename*=UTF-8''{quote(name)}"})
 
 
-def routes(projects) -> list[Route]:
-    imports = Imports(projects)
+def routes(projects, *, gdi_only=False) -> list[Route]:
+    imports = Imports(projects, gdi_only=gdi_only)
     reports = research_reports.Reports(projects)
     gis_documents = gis_reports.GisReports(projects)
 
@@ -88,8 +88,16 @@ def routes(projects) -> list[Route]:
             raise Failure(413, 'Размер файла превышает 512 МБ.')
         return imports.upload(request.query_params.get('name', 'Файл'), body)
 
+    gdi_templates = {'Шаблон_ГДИ.xlsx', 'Шаблон_динамики.xlsx', 'Шаблон_групп.xlsx',
+                     'Шаблон_конструкции.xlsx', '06_GDI_5_columns.csv'}
+
+    def templates(request, body):
+        return [item for item in imports.templates() if not gdi_only or item['name'] in gdi_templates]
+
     def template(request, body):
         name = request.path_params['name']
+        if gdi_only and name not in gdi_templates:
+            raise Failure(404, 'Шаблон недоступен в Атласе ГДИ.')
         content = imports.template(name)
         mime = 'text/csv' if name.endswith('.csv') else 'text/plain' if name.endswith('.txt') else \
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -117,7 +125,14 @@ def routes(projects) -> list[Route]:
         return attachment(content, name, 'application/octet-stream')
 
     pid = lambda request: request.path_params['pid']   # noqa: E731
-    return [
+    def options(request, body):
+        result = imports.options()
+        if gdi_only:
+            for field in ('types', 'sheet_types'):
+                result[field] = [item for item in result[field] if item['value'] in GDI_TABLES or item['value'] == 'auto']
+        return result
+
+    routes = [
         Route("/api/projects/{pid}/import/gauge-inputs",
               _wrap(lambda r, b: gauge_inputs.preview(projects, pid(r), b)), methods=["POST"]),
         Route('/api/projects/{pid}/import/gas-passport',
@@ -140,11 +155,11 @@ def routes(projects) -> list[Route]:
         Route('/api/import/files/{token}', _wrap(file_bytes)),
         Route('/api/import/files/{token}/plan.xlsx', _wrap(plan_xlsx)),
         Route('/api/import/rows', _wrap(lambda r, b: imports.rows(b)), methods=['POST']),
-        Route('/api/import/options', _wrap(lambda r, b: imports.options())),
+        Route('/api/import/options', _wrap(options)),
         Route('/api/import/inspect', _wrap(lambda r, b: imports.inspect(b)), methods=['POST']),
         Route('/api/import/sheet', _wrap(lambda r, b: imports.sheet(b)), methods=['POST']),
         Route('/api/import/profile', _wrap(lambda r, b: imports.profile(b)), methods=['POST']),
-        Route('/api/import/templates', _wrap(lambda r, b: imports.templates())),
+        Route('/api/import/templates', _wrap(templates)),
         Route('/api/import/templates/{name}', _wrap(template)),
         Route('/api/import/pressure-demo', _wrap(lambda r, b: imports.pressure_demo_variants())),
         Route('/api/import/pressure-demo/{variant}/{name}', _wrap(demo_book)),
@@ -166,3 +181,9 @@ def routes(projects) -> list[Route]:
         Route('/api/projects/{pid}/import/pressure-demo', _wrap(lambda r, b: imports.pressure_demo_apply(pid(r), b)),
               methods=['POST']),
     ]
+    if gdi_only:
+        allowed = {'files', '{token}', 'rows', 'options', 'inspect', 'sheet', 'profile',
+                   'check', 'apply', 'fix', 'table', 'templates', '{name}'}
+        routes = [route for route in routes if route.path.rsplit('/', 1)[-1] in allowed
+                  and not any(part in route.path for part in ('pressure', 'base-model', '/ggh/', '-report/'))]
+    return routes

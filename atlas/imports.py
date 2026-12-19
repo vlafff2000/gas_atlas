@@ -162,8 +162,16 @@ class Upload:
         return self.content.startswith(BINARY)
 
 
+GDI_TABLES = frozenset({
+    'gdi', 'production', 'construction', 'groups', 'subgroups', 'elpro',
+    'krs_works', 'krs_priority', 'krs_plan', 'gdi_program', 'gdi_sand',
+})
+GDI_SPECIALS = frozenset({'elpro', 'krs', 'krs_sprav', 'krs_plan_file', 'gdi_program', 'gdi_sand'})
+
+
 class Imports:
-    def __init__(self, projects: Projects):
+    def __init__(self, projects: Projects, *, gdi_only=False):
+        self.gdi_only = gdi_only
         self.projects = projects
         self.lock = threading.RLock()
         self.files: OrderedDict[str, Upload] = OrderedDict()
@@ -642,6 +650,12 @@ class Imports:
                             sources.append(next((f.get('token') for f in files if self.file(f.get('token')).name == name), None))
                             warnings += 1
                 store['production'] = pd.concat(parts, ignore_index=True)
+        if self.gdi_only:
+            parsed = {key: value for key, value in parsed.items() if key in GDI_TABLES}
+            kept = {key: value for key, value in kept.items() if key in GDI_TABLES}
+            specials = [(item, opts) for item, opts in specials if opts['special'] in GDI_SPECIALS]
+            if not (parsed or kept or specials):
+                raise ParamError('Нет таблиц, используемых в Атласе ГДИ.')
         loads, counts_special = [], []
         for item, opts in specials:
             kind_s = opts['special']

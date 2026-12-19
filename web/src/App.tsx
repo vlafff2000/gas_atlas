@@ -1,3 +1,4 @@
+import { editionTitle, gdiEdition, gdiPages, gdiSources } from './edition'
 import { ProjectHome } from './ProjectHome'
 import { taskSources } from './taskSources'
 import type { ChartSelection } from './ExportAnyChart'
@@ -83,7 +84,7 @@ export function App() {
 
   const project = projects?.find(p => p.id === projectId) ?? projects?.[0] ?? null
   const spec = modules?.find(m => m.id === moduleId) ?? modules?.[0] ?? null
-  const page = moduleId?.startsWith('@') ? moduleId : null      // служебные страницы: «Импорт», «Экспорт», «Проекты», «Настройки», «Паспорт»
+  const page = moduleId?.startsWith('@') && (!gdiEdition || gdiPages.has(moduleId)) ? moduleId : null      // служебные страницы: «Импорт», «Экспорт», «Проекты», «Настройки», «Паспорт»
   const updateProject = useCallback((next: Project) =>
     setProjects(list => list?.map(p => (p.id === next.id ? next : p)) ?? list), [])
 
@@ -112,12 +113,12 @@ export function App() {
 
   // быстрый переход к разделу: Ctrl+K (⌘K) из любого места
   const collapsed = usePref(sidebarCollapsed)
-  const classic = usePref(classicMenu)
+  const classic = usePref(classicMenu) && !gdiEdition
   const currentTheme = usePref(theme)
   const [search, setSearch] = useState(false)
   const [help, setHelp] = useState(false)
   const menu = usePref(menuPrefs)
-  const hiddenGroups = new Set(menu?.groups ?? [])
+  const hiddenGroups = new Set(gdiEdition ? [] : menu?.groups ?? [])
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
   useEffect(() => {
@@ -135,15 +136,15 @@ export function App() {
       id: t.id, title: t.title, group: s.title, hint: t.label + ' ' + s.title + ' ' + (modules?.find(m => m.id === t.id)?.description ?? ''), missing: !t.ready,
     }))) : []),
     { id: '@import', title: 'Импорт данных', group: 'Данные', hint: 'загрузка файлов' },
-    { id: '@help', title: 'Справка: форматы данных', group: 'Данные', hint: 'какие файлы и колонки принимает каждый модуль FAQ' },
+    ...(!gdiEdition ? [{ id: '@help', title: 'Справка: форматы данных', group: 'Данные', hint: 'какие файлы и колонки принимает каждый модуль FAQ' }] : []),
     ...groups.filter(([group]) => group !== studyGroup && !hiddenGroups.has(group)).flatMap(([group, items]) => items.filter(m => inMenu(m.id, project)).map(m => ({ id: m.id, title: m.title, group, hint: m.description, missing: !!project && taskSources(m, project.tables).missing }))),
-    ...(project && !hiddenGroups.has(PAGES_GROUP) ? PROJECT_PAGES.filter(p => inMenu(p.id, project)).map(p => ({ id: p.id, title: p.title, group: PAGES_GROUP })) : []),
+    ...(project && !hiddenGroups.has(PAGES_GROUP) ? PROJECT_PAGES.filter(p => gdiEdition ? gdiPages.has(p.id) : inMenu(p.id, project)).map(p => ({ id: p.id, title: p.title, group: PAGES_GROUP })) : []),
   ], [groups, project, menu, classic])
 
   const current = page?.startsWith('@import') ? '@import' : page?.startsWith('@help') ? '@help' : page ?? spec?.id
   const activeSection = sections.find(s => s.id === current)
   const searchItems = useMemo(() => [...sections,
-    ...ATLAS_DATA.filter(d => d.href?.startsWith('#/@import')).map(d => ({
+    ...ATLAS_DATA.filter(d => d.href?.startsWith('#/@import') && (!gdiEdition || gdiSources.has(d.id))).map(d => ({
       id: sourceLink(d)!.slice(2), title: 'Загрузить · ' + d.title, hint: d.format, group: 'Импорт данных',
     })),
   ], [sections])
@@ -151,14 +152,14 @@ export function App() {
   const startProject = async (id: string) => {
     await loadProjects()
     setProjectId(id)
-    if (!classic && !page?.startsWith('@import')) location.hash = '#/overview'
+    if (!classic && !page?.startsWith('@import')) location.hash = gdiEdition ? '#/@import' : '#/overview'
   }
   const createDemo = async (large = false) => {
     const { id } = await api.createDemo(large)
     await startProject(id)
   }
 
-  if (fatal) return <div className="fatal"><h1>Газовый атлас</h1><p>{fatal}</p></div>
+  if (fatal) return <div className="fatal"><h1>{editionTitle}</h1><p>{fatal}</p></div>
 
   const picker = (
     <div className="project-picker">
@@ -182,7 +183,7 @@ export function App() {
             <path d="M7 17C9 13 14 14 18 9S26 6 29 12 30 20 24 22 5 21 7 17Z" />
             <path d="M14 17C16 14 20 9 23 12S26 18 22 19 12 20 14 17Z" />
           </svg>
-          <span className="brand-name">Газовый атлас</span>
+          <span className="brand-name">{editionTitle}</span>
           <button type="button" className="side-toggle" onClick={() => sidebarCollapsed.set(!collapsed)}
             aria-expanded={!collapsed} title={collapsed ? 'Показать меню' : 'Свернуть меню'}>
             <Icon name={collapsed ? 'chevron-right' : 'chevron-left'} />
@@ -192,10 +193,10 @@ export function App() {
           <Icon name="search" />
           <span className="side-label">Поиск по задачам</span><kbd className="side-label">Ctrl K</kbd>
         </button>
-        <button type="button" className="side-menu" onClick={() => setMenuOpen(true)} title="Какие разделы и группы показывать в меню">
+        {!gdiEdition && <button type="button" className="side-menu" onClick={() => setMenuOpen(true)} title="Какие разделы и группы показывать в меню">
           <Icon name="menu" />
           <span className="side-label">Разделы меню</span>
-        </button>
+        </button>}
         {classic && picker}
         {!classic ? <TaskMenu sections={sections} current={current} /> : (
         <nav aria-label="Разделы">
@@ -229,16 +230,16 @@ export function App() {
           {project && !hiddenGroups.has(PAGES_GROUP) && (
             <section>
               <h2>{PAGES_GROUP}</h2>
-              <ul>{PROJECT_PAGES.filter(p => inMenu(p.id, project)).map(p => (
+              <ul>{PROJECT_PAGES.filter(p => gdiEdition ? gdiPages.has(p.id) : inMenu(p.id, project)).map(p => (
                 <li key={p.id}><a href={'#/' + p.id} aria-current={page === p.id ? 'page' : undefined}>{p.title}</a></li>
               ))}</ul>
             </section>
           )}
         </nav>)}
-        <button type="button" className="side-menu" onClick={() => classicMenu.set(!classic)}
+        {!gdiEdition && <button type="button" className="side-menu" onClick={() => classicMenu.set(!classic)}
           title={classic ? 'Перейти к меню по задачам' : 'Вернуть привычное меню'}>
           <Icon name="layers" /><span className="side-label">{classic ? 'Меню по задачам' : 'Классическое меню'}</span>
-        </button>
+        </button>}
         <WindowButtons page={moduleId ?? ''} />
         <div className="theme-switch segmented" role="radiogroup" aria-label="Тема">
           {([['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Авто']] as [Theme, string][]).map(([t, label]) => (
@@ -271,7 +272,9 @@ export function App() {
           <ImportPage key={page} project={project} modules={(modules ?? []).filter(m => sections.some(s => s.id === m.id))} onProject={updateProject} pressure={page.startsWith('@import/pressure')} researchFiles={page.startsWith('@import/research')} guideId={page.split('/guide/')[1]}
                       onCreated={async id => { await loadProjects(); setProjectId(id) }} />
         ) : projects && projects.length === 0 ? (
-          <NewProjectSteps onDemo={createDemo} onOpen={openProject} classic={classic} />
+          gdiEdition ? <ImportPage project={null} modules={modules ?? []} onProject={updateProject}
+            onCreated={async id => { await loadProjects(); setProjectId(id); location.hash = '#/@import' }} />
+            : <NewProjectSteps onDemo={createDemo} onOpen={openProject} classic={classic} />
         ) : page === '@funds' && project ? (
           <FundPage key={project.id} project={project} onProject={updateProject} />
         ) : page === '@passport' && project ? (
@@ -758,11 +761,11 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
           onChange={v => changeParams({ ...params, well_filter: v })} />}
         {research && params.view === 'gdi' && !!params.well && <a className="study-link"
           href={'#/gdi?well=' + encodeURIComponent(String(params.well))}>Сравнить ГДИ скв. {String(params.well)} →</a>}
-        {['gdi', 'gdi_trend'].includes(spec.id) && Array.isArray(params.wells) && params.wells.length === 1 &&
+        {!gdiEdition && ['gdi', 'gdi_trend'].includes(spec.id) && Array.isArray(params.wells) && params.wells.length === 1 &&
           <a className="study-link" href={'#/research?well=' + encodeURIComponent(String(params.wells[0]))}>
             Интерпретация скв. {String(params.wells[0])} →
           </a>}
-        {['gdi', 'gdi_trend'].includes(spec.id) &&
+        {!gdiEdition && ['gdi', 'gdi_trend'].includes(spec.id) &&
           <a className="study-link" href={'#/research?view=gdi&variant=screened' +
             (Array.isArray(params.wells) && params.wells.length === 1 ? '&well=' + encodeURIComponent(String(params.wells[0])) : '')}>
             Входной контроль ГДИ →
@@ -855,7 +858,7 @@ function ModulePanel({ spec, project, onProject, panel, labelled, openExport }:
             </dl>
           )}
           {result.notes.map((n, i) => <div key={i} className={'note ' + n.level}>{n.text}</div>)}
-          {spec.id === 'gdi' && status.kind === 'done' && result.tables.filter(t => t.id === 'gdi-stability').map(t => {
+          {!gdiEdition && spec.id === 'gdi' && status.kind === 'done' && result.tables.filter(t => t.id === 'gdi-stability').map(t => {
             const field = (name: string) => t.rows[t.columns.findIndex(c => c.key === name)]
             const wells = field('well'), errors = field('error')
             return <label className="toolbar" key={t.id}>Открыть исследование

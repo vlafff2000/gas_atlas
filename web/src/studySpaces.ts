@@ -1,3 +1,4 @@
+import { gdiEdition } from './edition'
 import { taskSources } from './taskSources'
 import type { ModuleSpec, Project } from './api'
 import { inMenu } from './api_projects'
@@ -18,7 +19,7 @@ export function studySpaces(modules: ModuleSpec[], project: Project | null, acti
   // У старых проектов в составе меню 5.8 отсутствовали некоторые инструменты.
   // В LAB доступны все вкладки, пока пользователь сам не настроил меню.
   const items = modules.filter(m => m.group === studyGroup &&
-    (active === m.id || inMenu(m.id, project)))
+    (gdiEdition || active === m.id || inMenu(m.id, project)))
   const available = (m: ModuleSpec) => !project || !taskSources(m, project.tables).missing
   const result = spaces.map(space => {
     const tabs = space.tabs.flatMap(([id, label]) => {

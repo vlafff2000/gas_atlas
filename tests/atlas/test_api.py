@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -196,3 +197,42 @@ def test_table_view_export_keeps_original_data(env):
                  {'columns': keys, 'decimals': 50}, {'columns': keys[::-1]}]:
         assert client.post(url, json={**body, 'view': view}).status_code == 400
     assert table(run(client, pid), 'studies') == studies
+
+
+def test_gdi_edition_shares_projects_and_limits_modules(tmp_path):
+    projects = Projects(tmp_path)
+    pid = projects.create_demo()
+    atlas = TestClient(create_app(projects))
+    gdi = TestClient(create_app(projects, gdi_only=True))
+    assert {m['id'] for m in gdi.get('/api/modules').json()} == {
+        'gdi', 'gdi_trend', 'gdi_limits', 'gdi_summary', 'gdi_due',
+    }
+    assert 'research' in {m['id'] for m in atlas.get('/api/modules').json()}
+    assert gdi.post('/api/modules/research/run', json={'project': pid}).status_code == 404
+    assert gdi.post(f'/api/projects/{pid}/import/research-file').status_code == 404
+    run(gdi, pid, wells=['31'])
+    reply = gdi.post('/api/modules/gdi/export', json={
+        'project': pid, 'params': {'wells': ['31']}, 'target': 'tables',
+    })
+    assert reply.status_code == 200 and reply.content.startswith(b'PK')
+    base = f'/api/projects/{pid}/export'
+    assert {m['id'] for m in gdi.get(base + '/form').json()['modules']} == {'gdi'}
+    assert {m['id'] for m in gdi.get(base + '/any/modules').json()['modules']} == {
+        'gdi', 'gdi_trend', 'gdi_limits', 'gdi_summary', 'gdi_due',
+    }
+    plan = gdi.post(base + '/plan', json={'form': {'modules': ['gdi', 'production'], 'gdi_wells': ['31']}})
+    assert plan.status_code == 200 and plan.json()['charts']
+    assert {chart['module'] for chart in plan.json()['charts']} == {'gdi'}
+    fresh = projects.store.create('Импорт ГДИ')
+    fixture = Path(__file__).resolve().parents[2] / 'examples' / '06_GDI_5_columns.csv'
+    upload = gdi.post('/api/import/files', params={'name': fixture.name}, content=fixture.read_bytes())
+    assert upload.status_code == 200
+    checked = gdi.post(f'/api/projects/{fresh}/import/check', json={
+        'files': [{'token': upload.json()['token']}], 'mode': 'gdi',
+    })
+    assert checked.status_code == 200, checked.text
+    imported = gdi.post(f'/api/projects/{fresh}/import/apply', json={
+        'pending': checked.json()['id'], 'accept': True,
+    })
+    assert imported.status_code == 200, imported.text
+    assert atlas.get(f'/api/projects/{fresh}').json()['tables']['gdi'] > 0

@@ -1,3 +1,4 @@
+import { gdiEdition, gdiSources } from './edition'
 import { useState } from 'react'
 import { taskSources } from './taskSources'
 import type { ModuleSpec, Project } from './api'
@@ -48,7 +49,7 @@ export function ModuleSources({ spec, project }: { spec: ModuleSpec; project: Pr
 
 export function SourceGuide({ tab, guideId }: { tab: 'tables' | 'research' | 'pressure'; guideId?: string }) {
   const destination = tab === 'tables' ? '#/@import' : '#/@import/' + tab
-  const files = ATLAS_DATA.filter(d => d.href === destination && !['model', 'model_cells', 'model_object', 'folder_sources'].includes(d.id))
+  const files = ATLAS_DATA.filter(d => d.href === destination && (!gdiEdition || gdiSources.has(d.id)) && !['model', 'model_cells', 'model_object', 'folder_sources'].includes(d.id))
   const [selected, setSelected] = useState(guideId ?? '')
   const item = files.find(d => d.id === (tab === 'research' ? guideId : selected)) ?? (files.length === 1 ? files[0] : undefined)
   return <aside className="source-guide">
@@ -63,6 +64,6 @@ export function SourceGuide({ tab, guideId }: { tab: 'tables' | 'research' | 'pr
     {item ? <FileRequirements key={item.id} item={item} /> : <p>
       {tab === 'tables' ? 'Перетащите файл в область загрузки. Атлас определит тип таблицы. Если он ошибся, уточните листы и столбцы в подробном режиме.' : 'Для записи манометра укажите скважину, канал и единицы давления. Для отчёта выберите вид исследования.'}
     </p>}
-    <a href="#/@help">Все форматы и источники</a>
+    {!gdiEdition && <a href="#/@help">Все форматы и источники</a>}
   </aside>
 }

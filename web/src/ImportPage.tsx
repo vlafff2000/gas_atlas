@@ -1,3 +1,4 @@
+import { gdiEdition } from './edition'
 // Раздел «Импорт данных»: таблицы (простой и подробный режим) и данные давлений для кроссплота.
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { pickLocalFiles } from './FilePicker'
@@ -83,7 +84,7 @@ interface Props {
 export function ImportPage({ modules, project, onProject, onCreated, pressure, researchFiles, guideId }: Props) {
   const [researchGuide, setResearchGuide] = useState(guideId && Object.values(researchGuides).includes(guideId) ? guideId : researchGuides.trace)
   const [options, setOptions] = useState<ImportOptions | null>(null)
-  const [tab, setTab] = useState<'tables' | 'pressure' | 'research'>(pressure ? 'pressure' : researchFiles ? 'research' : 'tables')
+  const [tab, setTab] = useState<'tables' | 'pressure' | 'research'>(gdiEdition ? 'tables' : pressure ? 'pressure' : researchFiles ? 'research' : 'tables')
   const [failure, setFailure] = useState('')
   useEffect(() => { importApi.options().then(setOptions).catch(e => setFailure((e as Error).message)) }, [])
 
@@ -96,22 +97,22 @@ export function ImportPage({ modules, project, onProject, onCreated, pressure, r
         </div>
       </header>
       {failure && <div className="note warning">{failure}</div>}
-      <div className="import-options">
+      {!gdiEdition && <div className="import-options">
       {project && <ImportChecklist project={project} onProject={onProject} />}
       <FolderSources initiallyOpen={guideId === 'folder_sources'} key={project?.id ?? 'no-project'} project={project} onProject={onProject} />
       <details className="model-source" open={guideId?.startsWith('model')}>
         <summary>Базовая модель объекта · tNavigator</summary>
         <BaseModel key={'bm-' + (project?.id ?? 'no-project')} project={project} onProject={onProject} />
       </details>
-      </div>
+      </div>}
       <NewProject project={project} onCreated={onCreated} />
       {project && options && (
         <>
-          <div className="tabs" role="tablist">
+          {!gdiEdition && <div className="tabs" role="tablist">
             <button type="button" role="tab" aria-selected={tab === 'tables'} onClick={() => setTab('tables')}>Таблицы исследований, эксплуатации и ГГХ</button>
             <button type="button" role="tab" aria-selected={tab === 'research'} onClick={() => setTab('research')}>Отчёты и записи ГИС и ГДИ</button>
             <button type="button" role="tab" aria-selected={tab === 'pressure'} onClick={() => setTab('pressure')}>Давления: тонкая настройка листов и сценариев</button>
-          </div>
+          </div>}
           {project.demo && <div className="note warning">Это демонстрационный проект. Для рабочих файлов создайте отдельный проект.</div>}
           <div className="import-layout">
             <SourceGuide key={tab} tab={tab} guideId={tab === 'research' ? researchGuide : guideId} />
@@ -593,9 +594,9 @@ function Templates() {
       <div className="links">
         {list?.filter(t => t.kind === 'template').map(t => <button key={t.name} type="button" className="quiet" onClick={() => download(t.name)}>Скачать {t.name}</button>)}
       </div>
-      <p className="muted small">Давление объекта: ровно две колонки — Дата и Пластовое давление, кгс/см2. Выберите тип «Давление объекта» или автоопределение.</p>
+      {!gdiEdition && <p className="muted small">Давление объекта: ровно две колонки — Дата и Пластовое давление, кгс/см2. Выберите тип «Давление объекта» или автоопределение.</p>}
       <p className="small"><strong>Динамика:</strong> Скважина, Дата, Расход. <strong>ГДИ:</strong> Скважина, Дата, Q, Рпл, Рзаб.
-        <strong> Реагирование:</strong> Скважина, Дата, Горизонт, Уровень жидкости, Рпл привед.</p>
+        {!gdiEdition && <> <strong>Реагирование:</strong> Скважина, Дата, Горизонт, Уровень жидкости, Рпл привед.</>}</p>
       <p className="muted small">Также поддерживаются матрицы расходов: даты в первом столбце, скважины в первой строке. Группы: Скважина, Группа, Подгруппа.</p>
       <div className="links">
         {list?.filter(t => t.kind === 'example').map(t => <button key={t.name} type="button" className="quiet" onClick={() => download(t.name)}>{t.name}</button>)}

@@ -42,7 +42,9 @@ def main(argv=None) -> None:
     parser.add_argument('--port', type=int, default=0, help='порт (по умолчанию свободный)')
     parser.add_argument('--browser', action='store_true', help='открыть в браузере, а не в окне')
     parser.add_argument('--server', action='store_true', help='только сервер, ничего не открывать')
+    parser.add_argument('--gdi', action='store_true', help='отдельное приложение «Атлас ГДИ»')
     args = parser.parse_args(argv)
+    title = 'Атлас ГДИ' if args.gdi else 'Газовый атлас'
     logging.basicConfig(level=logging.INFO, format='%(asctime)s %(levelname)s %(name)s: %(message)s')
 
     from .api_projects import attach_log
@@ -50,12 +52,12 @@ def main(argv=None) -> None:
     attach_log()
     announce()
 
-    port = args.port or (8765 if args.server else free_port())
+    port = args.port or (8765 if args.server and not args.gdi else free_port())
     url = f'http://127.0.0.1:{port}/'
-    server = uvicorn.Server(uvicorn.Config(create_app(), host='127.0.0.1', port=port, log_level='warning'))
+    server = uvicorn.Server(uvicorn.Config(create_app(gdi_only=args.gdi), host='127.0.0.1', port=port, log_level='warning'))
 
     if args.server:
-        print(f'Газовый атлас {VERSION}: {url}')
+        print(f'{title} {VERSION}: {url}')
         server.run()
         return
 
@@ -76,8 +78,8 @@ def main(argv=None) -> None:
         except (AttributeError, TypeError):
             pass
         try:
-            webview.create_window('Газовый атлас', url, width=1440, height=900, min_size=(1024, 680))
-            second_window.set_opener(lambda h: webview.create_window('Газовый атлас — окно 2', url + h, width=1440, height=900, min_size=(1024, 680)))
+            webview.create_window(title, url, width=1440, height=900, min_size=(1024, 680))
+            second_window.set_opener(lambda h: webview.create_window(f'{title} — окно 2', url + h, width=1440, height=900, min_size=(1024, 680)))
             webview.start()
             server.should_exit = True
             return
@@ -86,19 +88,19 @@ def main(argv=None) -> None:
     second_window.set_opener(lambda h: webbrowser.open(url + h))
     if not args.browser:  # РЕД ОС: окно приложения через Яндекс/Chromium/Chrome (--app), закрыли окно — сервер остановился
         from .app_window import open_app_window, wait_closed
-        proc = open_app_window(url, 'Газовый атлас')
+        proc = open_app_window(url, title)
         if proc is not None:
             if wait_closed(proc):
                 server.should_exit = True
                 return
-            print(f'Газовый атлас {VERSION}: {url}  (окно открыто в уже запущенном браузере, остановка — Ctrl+C)')
+            print(f'{title} {VERSION}: {url}  (окно открыто в уже запущенном браузере, остановка — Ctrl+C)')
             try:
                 thread.join()
             except KeyboardInterrupt:
                 server.should_exit = True
             return
     webbrowser.open(url)
-    print(f'Газовый атлас {VERSION}: {url}  (остановка — Ctrl+C)')
+    print(f'{title} {VERSION}: {url}  (остановка — Ctrl+C)')
     try:
         thread.join()
     except KeyboardInterrupt:
