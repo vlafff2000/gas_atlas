@@ -1,0 +1,40 @@
+name: Автономный Атлас ГДИ
+on:
+  push:
+    branches: [codex/gdi-standalone]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {target: windows, os: windows-2022}
+          - {target: linux, os: ubuntu-22.04}
+    runs-on: ${{ matrix.os }}
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: cd web && npm ci && npm run build
+      - run: python tools/build_gdi_standalone.py ${{ matrix.target }}
+      - name: Проверить распакованный архив
+        run: python tools/check_gdi_standalone.py dist/GDI_Atlas_portable_*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GDI_Atlas_portable_${{ matrix.target }}
+          path: dist/GDI_Atlas_portable_*
+          compression-level: 0
