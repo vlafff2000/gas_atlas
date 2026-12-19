@@ -8,6 +8,7 @@ from pathlib import Path
 def main():
     root = Path(__file__).resolve().parents[1]
     os.environ['GAS_ATLAS_STORAGE'] = str(root / 'storage')
+    os.environ['GAS_ATLAS_LOGS'] = str(root / 'logs')
     os.environ['PXG_HOME'] = str(root / '.pxg')
     os.environ.pop('PXG_PROJECT', None)
 

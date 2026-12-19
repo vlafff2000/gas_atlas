@@ -28,7 +28,8 @@ def check(archive):
             port = sock.getsockname()[1]
         env = {k: v for k, v in os.environ.items() if not k.startswith('PYTHON')}
         external_store = Path(tmp) / 'external-storage'
-        env.update(GAS_ATLAS_STORAGE=str(external_store), PXG_HOME=str(external_store), PYTHONNOUSERSITE='1')
+        env.update(GAS_ATLAS_STORAGE=str(external_store), GAS_ATLAS_LOGS=str(external_store),
+                   PXG_HOME=str(external_store), PYTHONNOUSERSITE='1')
 
         def request(path, data=None):
             content = json.dumps(data).encode() if isinstance(data, dict) else data
